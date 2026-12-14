@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SLUICEWARD — Hydraulic Canal Tactics</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div id="app" class="app-shell">
+  <header id="top-bar" class="top-bar">
+    <div class="brand-cluster">
+      <h1 class="brand-title">SLUICEWARD</h1>
+      <div class="mission-readout"><span id="stage-label" class="stage-name">1/4 · Grand Sluice</span><span id="objective-label" class="objective-text">5 Dredge Left</span></div>
+    </div>
+    <section id="turn-order-bar" class="turn-order-bar" aria-label="Turn order">
+      <div class="turn-meta"><span id="round-counter" class="round-counter">R1</span><span id="phase-indicator" class="phase-indicator">GUILD</span></div>
+      <div id="turn-queue" class="turn-queue"></div>
+    </section>
+    <div class="utility-controls">
+      <select id="stage-select" class="stage-select" aria-label="Mission"><option value="0">1 · Grand Sluice</option><option value="1">2 · Copper Aqueduct</option><option value="2">3 · Tidal Drydock</option><option value="3">4 · Turbine Citadel</option></select>
+      <button id="btn-threat" class="icon-btn" type="button" title="Enemy threat (T)">Threat</button>
+      <button id="btn-audio" class="icon-btn" type="button" title="Audio (M)">Audio</button>
+      <button id="btn-help" class="icon-btn" type="button" title="Guide (H)">Guide</button>
+      <button id="btn-restart" class="icon-btn" type="button" title="Reset (R)">Reset</button>
+    </div>
+  </header>
+  <main class="workspace">
+    <section class="board-stage" aria-label="Canal battlefield">
+      <canvas id="battlefield" width="1014" height="684"></canvas>
+      <div id="hydraulic-strip" class="hydraulic-strip"></div>
+      <div id="banner-toast" class="banner-toast hidden" aria-live="polite"></div>
+    </section>
+    <aside id="tactical-panel" class="tactical-panel">
+      <section id="forecast-card" class="panel-block forecast-card">
+        <div class="block-header"><h2 id="forecast-title">Combat Forecast</h2><span id="forecast-badge" class="forecast-badge">Ready</span></div>
+        <div id="forecast-body" class="forecast-body"></div>
+      </section>
+      <section id="inspector-card" class="panel-block inspector-card">
+        <div class="block-header"><h2 id="inspector-title">Canal &amp; Unit</h2><span id="inspector-coords" class="coords-tag">0, 0</span></div>
+        <div id="inspector-body" class="inspector-body"></div>
+      </section>
+      <section id="combat-log-card" class="panel-block combat-log-card">
+        <div class="block-header"><h2>Action &amp; Miss Log</h2><span id="log-count" class="coords-tag">Live</span></div>
+        <ul id="combat-log" class="combat-log"></ul>
+      </section>
+    </aside>
+  </main>
+  <footer id="command-dock" class="command-dock">
+    <div id="active-unit-card" class="active-unit-card"></div>
+    <div id="ability-bar" class="ability-bar" role="group"></div>
+    <div class="turn-actions">
+      <button id="btn-undo" class="action-btn" type="button">Undo [Z]</button>
+      <button id="btn-cycle" class="action-btn" type="button">Ally [Tab]</button>
+      <button id="btn-end-turn" class="action-btn primary-btn" type="button">End [E]</button>
+    </div>
+  </footer>
+  <div id="title-overlay" class="modal-overlay hidden">
+    <div class="modal-card title-card">
+      <h1 class="modal-title">SLUICEWARD</h1>
+      <p class="modal-subtitle">Hydraulic lock-gate turn-based tactics. Open brass sluices to flood dry spillways and sweep foes into whirlpools, winch-drag targets off embankments, and arc lightning through connected canals.</p>
+      <div class="class-preview-grid">
+        <div class="class-preview"><strong>Maren · Lockwright</strong><span>Piston Ram pushes 2 tiles (+2 Crash / +6 Whirlpool) and cranks brass sluices.</span></div>
+        <div class="class-preview"><strong>Cassian · Harpoonist</strong><span>Winch Drag reels foes into canals &amp; Tethers (+25% Hit, +3 Combo); Overwatch.</span></div>
+        <div class="class-preview"><strong>Vesper · Voltcaster</strong><span>Conductive Surge chains lightning through every connected flooded canal (+3 Water).</span></div>
+        <div class="class-preview"><strong>Lin · Skiff-Runner</strong><span>Vaults canals for +3 Flank damage and drops Steam Clouds (-35% foe hit).</span></div>
+      </div>
+      <div class="modal-actions"><button id="btn-start-campaign" class="action-btn primary-btn large-btn" type="button">Deploy Guild Squad</button></div>
+      <p class="controls-hint">Click to move, toggle sluice gates &amp; attack · Right-click cancel · Keys: 1-3 Skills · T Threat · Tab Ally · Z Undo · E End</p>
+    </div>
+  </div>
+  <div id="guide-overlay" class="modal-overlay hidden">
+    <div class="modal-card guide-card">
+      <div class="block-header"><h2 class="modal-title-sm">Hydraulic Field Manual</h2><button id="btn-close-guide" class="icon-btn" type="button">Close</button></div>
+      <div class="guide-grid">
+        <div><h3>Sluice Gates &amp; Terrain</h3><ul><li><strong>Brass Sluices</strong>: Flood or drain linked spillways on command.</li><li><strong>Flood Surge</strong>: Sweeps foes 2 tiles (+2 Wall Crash / +6 Whirlpool).</li><li><strong>Conductive Water</strong>: Chains Voltcaster lightning (+3) and extinguishes Captain Furnace Armor.</li><li><strong>Cover &amp; High Ground</strong>: High +15% Hit/+2 Dmg; Sluice Walls &amp; Steam Clouds -35% Hit.</li></ul></div>
+        <div><h3>Combos &amp; Controls</h3><ul><li><strong>Drag + Flood + Chain</strong>: Pull foes into spillways, flood-slam them, then electrify the canal.</li><li><strong>Miss Feedback</strong>: Every miss explains its exact penalty (Steam, Cover, Reeds, Uphill).</li><li><strong>Keys</strong>: WASD/Arrows cursor, Space/Enter act, 1-3 skills, T threat, Tab ally, Z undo, E end, M mute.</li></ul></div>
+      </div>
+    </div>
+  </div>
+  <div id="result-overlay" class="modal-overlay hidden">
+    <div class="modal-card result-card">
+      <div class="result-top"><div><h2 id="result-heading" class="modal-title">CANAL SECURED</h2><p id="result-sub" class="modal-subtitle"></p></div><div id="result-rank" class="rank-seal">S</div></div>
+      <div id="result-stats" class="result-stats"></div>
+      <div id="result-survivors" class="result-survivors"></div>
+      <div class="modal-actions"><button id="btn-result-replay" class="action-btn" type="button">Replay Stage</button><button id="btn-result-next" class="action-btn primary-btn large-btn" type="button">Next Lock Sector</button></div>
+    </div>
+  </div>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
