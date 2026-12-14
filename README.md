@@ -1,6 +1,12 @@
+[![make.fun · best-turn-based-tactics-game-20261213-1600](https://make.fun/badge/best-turn-based-tactics-game-20261213-1600.svg)](https://make.fun/bounty/best-turn-based-tactics-game-20261213-1600?utm_source=github&utm_medium=readme&utm_campaign=best-turn-based-tactics-game-20261213-1600)
+[![rank](https://make.fun/badge/best-turn-based-tactics-game-20261213-1600/xyz0816/sluiceward-tactics/rank.svg)](https://make.fun/bounty/best-turn-based-tactics-game-20261213-1600/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-turn-based-tactics-game-20261213-1600)
+[![reward](https://make.fun/badge/best-turn-based-tactics-game-20261213-1600/xyz0816/sluiceward-tactics/reward.svg)](https://make.fun/bounty/best-turn-based-tactics-game-20261213-1600?utm_source=github&utm_medium=readme&utm_campaign=best-turn-based-tactics-game-20261213-1600)
+
 # SLUICEWARD — Hydraulic Lock-Gate Turn-Based Tactics
 
-An original offline desktop browser turn-based tactics game built around **dynamic hydraulic canal engineering**. Command four Sluiceward Guild specialists across four distinct multi-elevation canal fortresses against the Iron Dredge Syndicate.
+Built for the [make.fun Best Turn-Based Tactics Game bounty](https://make.fun/bounty/best-turn-based-tactics-game-20261213-1600).
+
+An original offline 2:1 isometric browser turn-based tactics game built around **dynamic hydraulic canal engineering**. Command four Sluiceward Guild specialists across four distinct multi-elevation canal fortresses against the Iron Dredge Syndicate.
 
 ## Signature Mechanics
 - **Interactive Brass Sluice Gates (`hydraulics.js`)**: Open or shut sluice gates mid-battle to flood dry spillways (sweeping enemies 2 tiles downstream for `+2 Wall Crash` or `+6 Whirlpool Plunge`) or drain canals into flanking paths.
