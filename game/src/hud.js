@@ -35,8 +35,8 @@ function syncHud(s,h){
  const gs=E('gates'),hg=h.onHoverGatePill;
  for(const g of s.gates){const b=btn(gs,`row gate-pill ${g.open?'open':'shut'}`,`<span class="lamp"></span><span>${g.name}: ${g.open?'OPEN · FLOODED':'SHUT · DRY'}</span>`);if(hg){b.onmouseenter=()=>hg(g.id);b.onmouseleave=()=>hg(null);}}
  const rel=(s.relics||[]).map(getRelic).filter(Boolean);V('relics',rel.length);
- if(rel.length)H('relics',rel.map(r=>`<div class="row rpil" title="${r.desc}">${svg(r)}<span>${r.shortName}</span></div>`).join(''));
- const th=s.tutorialHint,sh=th&&!s.showTitle&&!oc;V('hintbar',sh);if(sh)H('hint',`<b>${th.title}:</b> ${th.text}`);
+ rel.length&&H('relics',rel.map(r=>`<div class="row rpil" title="${r.desc}">${svg(r)}<span>${r.shortName}</span></div>`).join(''));
+ const th=s.tutorialHint,sh=th&&!s.showTitle&&!oc;V('hintbar',sh);sh&&H('hint',`<b>${th.title}:</b> ${th.text}`);
  renderForecast(s,act);
  const f=s.hoverTile||s.cursorTile||{x:0,y:0},tl=getTile(s.grid,f.x,f.y);T('coord',`${f.x}, ${f.y}`);
  if(tl){
@@ -51,7 +51,7 @@ function syncHud(s,h){
   const au=act.actionUsedThisTurn,mv=act.movedThisTurn,pl=!en&&!s.busy&&!oc,can=pl&&!au,bar=E('skills');
   H('unit',D(`row ctr sigil ${act.faction}`,act.sigil)+K('sum',`<b>${act.name} · ${act.className}</b><span>HP ${act.hp}/${act.maxHp}${act.shield?` (+${act.shield})`:''} · ${mv?'Moved':`Move ${act.moveRemaining??act.move}`} · ${au?'Acted':'Ready'}</span>`));
   for(const id of act.abilities){const ab=getAbility(id),cd=act.cooldowns[id]|0,b=btn(bar,`col ctr ability-btn${s.selectedAbilityId===id?' sel':''}`,D('row btw',`<b>[${ab.hotkey}] ${ab.name}</b><i>${cd?`CD ${cd}`:rngT(ab)}</i>`)+`<span>${ab.shortDesc}</span>`,()=>h.onSelectAbility(id));b.disabled=!(can&&isAbilityReady(act,id));}
-  $('btn-undo').disabled=!(can&&s.undoSnapshot);$('btn-cycle').disabled=!(can&&!mv&&rdy.size>1);$('btn-end-turn').disabled=!pl;
+  for(const[i,v]of[['btn-undo',!(can&&s.undoSnapshot)],['btn-cycle',!(can&&!mv&&rdy.size>1)],['btn-end-turn',!pl]])$(i).disabled=v;
  }
  if(!oc)return;
  const won=oc==='victory',st0=s.stats;C('rank','defeat',!won);
@@ -73,7 +73,7 @@ function renderForecast(s,act){
  if(g&&!s.outcome){
   T('fctit',g.gateName);setB(g.willOpen?'FLOOD SURGE':'DRAIN','combo');
   const rs=g.sweeps.length?g.sweeps.map(w=>R(w.unitName,`-${w.damage} HP${w.lethal?' KO':''}`,'combo')).join(''):R('Spillway',g.willOpen?'Conductive Water':'Dry Stone','volt');
-  return H('fcbod',D('two',M('Flood Tiles',g.affectedTiles.length,'high')+M('Swept',g.sweeps.length,'dmg'))+K('list',rs+(g.bossShockIds?.length?R('Boiler Boss','THERMAL SHOCK +4','volt'):'')+(g.canTriggerNow===false?R('Trigger','Crank / Pulse','combo'):'')));
+  return H('fcbod',D('two',M('Flood Tiles',g.affectedTiles.length,'high')+M('Swept',g.sweeps.length,'dmg'))+K('list',rs+(g.bossShockIds?.length?R('Boiler Boss','THERMAL SHOCK +4','volt'):'')+(!g.canTriggerNow?R('Trigger','Crank / Pulse','combo'):'')));
  }
  const mv=s.moveAttackPreview;let pv=mv?.attackPreview,tg=pv&&getUnitById(s,pv.targetId);
  const ab=pv?.ability||getAbility(s.selectedAbilityId),fm=mv?.isMoveAndStrike&&pv,ht=s.hoverTile;

@@ -22,7 +22,7 @@ button,select{font:inherit;color:inherit;cursor:pointer}
 .head h2,.line b,.line span:first-child,.ability-btn span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .turn-chip,.sigil,.laurel,.med,.head span,.line span:last-child,.rsvg{flex-shrink:0}
 .lamp,.laurel,#rank,.med{border-radius:50%}
-.turn-chip.acted,.ability-btn:disabled,.act:disabled{opacity:.42;pointer-events:none}
+.acted,:disabled{opacity:.42;pointer-events:none}
 .tools>*:hover,.tool:hover,.act:hover,.ability-btn:hover{background:#145;border-color:#c93}
 .gate-pill,.rpil,#toast,#hintbar,.body,.act,.box span,.guide ul,.dhead,.sub,.rel>div{font-size:12px}
 #stage,#round,.surv,#goal,.tools>*,.tool,#clog li,.keys,.sum span,.dhead span,.met span,.stat span,.bbar,#resey,.ability-btn span,.rel p{font-size:11px}
@@ -30,17 +30,17 @@ button,select{font:inherit;color:inherit;cursor:pointer}
 .turn-chip i,.ability-btn i,.rel i{font-style:normal}
 .turn-chip i,.head span,.met span,.stat span,.keys{color:#9ab}
 #goal,.volt,#fcbad,.box b,.guide h3,.dhead span,.rel i,#resey,#hintbar b{color:#4ef}
-#round,.mid,.combo,.brand h1,.sigil,.dhead,.plaque h1,.plaque .head h2,#reshead,#toast,.ability-btn i,.rel.sel i{color:#fd6}
+#round,.mid,.combo,.brand h1,.sigil,.dhead,.plaque h1,.plaque h2,#reshead,#toast,.ability-btn i,.rel.sel i{color:#fd6}
 .high,.pos{color:#5d9}
 .low,.dmg,.neg,#phase.enemy,#fcbad.lethal{color:#f65}
 .high,.pos,.mid,.combo,.low,.dmg,.neg,.volt,.strip,.head,.dhead,#resey,#toast,.bbar,.rel i,#btn-dismiss-hint,.met span,.stat span,#hintbar,.surv{font-weight:800}
 .line,.note,.sub,.box span,.guide ul,.sum span,.rel p,.ability-btn span,#btn-dismiss-hint{color:#cde}
 .note,.box span,.guide ul,.rel p,.sub{line-height:1.35}
-.turn-chip.boss,.tools .mst,.gate-pill.shut,.pri,.rel:hover{border-color:#fd6}
+.boss,.mst,.gate-pill.shut,.pri,.rel:hover{border-color:#fd6}
 .gate-pill.open,.ability-btn:hover,.ability-btn.sel,.rel.sel{border-color:#4ef}
-.brand h1,.sigil,.plaque h1,.plaque .head h2,#reshead,#rank{font-family:var(--font-serif);font-weight:900}
+.brand h1,.sigil,.plaque h1,.plaque h2,#reshead,#rank{font-family:var(--font-serif);font-weight:900}
 .turn-chip.ally,.surv{border-color:#5afa;background:#1596}
-.turn-chip.enemy,.surv.fallen{border-color:#f65b;background:#b325}
+.turn-chip.enemy,.fallen{border-color:#f65b;background:#b325}
 .met,.stat,.box{background:#012c}
 .head,.line span:last-child,.rel>div{white-space:nowrap}
 .dhead b,.rel i{text-transform:uppercase}
@@ -52,8 +52,8 @@ button,select{font:inherit;color:inherit;cursor:pointer}
 .tools,.acts{gap:4px}
 .tools>*,.tool{height:29px;padding:0 6px}
 #stage-select{width:154px}
-.tools .lit{border-color:#f65;background:#b327}
-.tools .mst{background:#c716;color:#feb}
+.lit{border-color:#f65;background:#b327}
+.mst{background:#c716;color:#feb}
 .main{grid:auto/minmax(0,1fr) 256px}
 #battlefield{position:relative;background:#023;& canvas{position:absolute;inset:0;width:100%;height:100%}}
 #battlefield-3d{cursor:crosshair}
@@ -88,7 +88,7 @@ button,select{font:inherit;color:inherit;cursor:pointer}
 .pri{background:linear-gradient(#27c,#159);color:#fff;&:hover{background:#27d}}
 .wide{height:42px;padding:0 18px;font-size:14px}
 .modal{position:absolute;inset:0;z-index:30;padding:16px;background:#0118;&.win{background:radial-gradient(#fd72,#0124 74%)}}
-.plaque{--r:var(--brass-rivet);gap:12px;width:100%;max-width:670px;padding:20px 26px;border-radius:12px;background:var(--r) 8px 8px,var(--r) right 8px top 8px,var(--r) left 8px bottom 8px,var(--r) right 8px bottom 8px,var(--plaque-surface);background-size:10px 10px,10px 10px,10px 10px,10px 10px,auto;background-repeat:no-repeat;border:2.4px solid #fc6;outline:1px solid #fc66;outline-offset:-7px;box-shadow:0 22px 52px #000a;& h1{font-size:32px;line-height:1;letter-spacing:.06em}& .head h2{font-size:19px}}
+.plaque{--r:var(--brass-rivet);gap:12px;width:100%;max-width:670px;padding:20px 26px;border-radius:12px;background:var(--r) 8px 8px,var(--r) right 8px top 8px,var(--r) left 8px bottom 8px,var(--r) right 8px bottom 8px,var(--plaque-surface);background-size:10px 10px,10px 10px,10px 10px,10px 10px,auto;background-repeat:no-repeat;border:2.4px solid #fc6;outline:1px solid #fc66;outline-offset:-7px;box-shadow:0 22px 52px #000a;& h1{font-size:32px;line-height:1;letter-spacing:.06em}& h2{font-size:19px}}
 .plaque h1,#reshead{text-shadow:0 3px 12px #0009}
 #reshead{font-size:40px;line-height:1;letter-spacing:.08em}
 #resey{letter-spacing:.16em;margin-bottom:3px}

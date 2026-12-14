@@ -1,7 +1,7 @@
 // Deterministic 3D showcase shot staging for campaign hero, combo, drydock & victory views.
 import { getAbility } from './abilities.js';
 import { resolveAttack } from './combat.js';
-import { toggleSluiceGateAndFlood } from './hydraulics.js';
+import { previewGateToggle, toggleSluiceGateAndFlood } from './hydraulics.js';
 import { buildRelicDraft, draftHydraulicRelic } from './relics.js';
 import { addLog, createBattleState, evaluateMatchOutcome, getUnitById, refreshActiveOverlays, setMoveAttackPreview, startUnitTurn } from './state.js';
 
@@ -14,21 +14,24 @@ function buildShowcaseState(shot,seed){
  let s;
  const fl=g=>toggleSluiceGateAndFlood(s,g,'Maren',true),u=id=>getUnitById(s,ID[id]??id);
  const fx=o=>s.effects.push({...o,ttl:1,maxTtl:1,sticky:true});
- const tag=(x,y,ox,oy,text,bg,p=2)=>fx({kind:'callout',x,y,ox,oy,text,bg,fg:'#fff',priority:p});
+ const tag=(x,y,ox,oy,text,bg,p=2,ex)=>fx({kind:'callout',x,y,ox,oy,text,bg,fg:'#fff',priority:p,...ex});
  const set=(id,x,y,o)=>{const n=u(id);if(n){n.x=n.renderX=x;n.y=n.renderY=y;if(o)Object.assign(n,o);}return n;};
  const put=sp=>sp.split('|').forEach(it=>{const[id,x,y]=it.split(':');set(id,+x,+y);});
  const mk=(i,sp,r=[])=>{s=createBattleState(i,seed,{relics:r,skipTutorial:true});s.round=2;if(sp)put(sp);};
  const log=rs=>rs.forEach(([t,c])=>addLog(s,t,c));
- const miss=(sh,vc,rl,ox,oy)=>{const r=resolveAttack(s,sh,vc,getAbility('rivet_shot'),rl,true);fx({kind:'tracer',fromX:sh.x,fromY:sh.y,toX:vc.x,toY:vc.y,color:'#f64',missed:true});tag(vc.x,vc.y,ox,oy,r.missInfo.shortBanner,'#b21',4);return`${sh.name} ${r.missInfo.logDetail}`;};
- const foc=(id,ab,hx,hy)=>{s.units.forEach(x=>x.flashTimer=0);startUnitTurn(s,u(id));s.selectedAbilityId=ab;refreshActiveOverlays(s);if(hx!==undefined)s.hoverTile=s.cursorTile={x:hx,y:hy};return s;};
+ const miss=(sh,vc,rl,ox,oy)=>{const r=resolveAttack(s,sh,vc,getAbility('rivet_shot'),rl,true);fx({kind:'tracer',fromX:sh.x,fromY:sh.y,toX:vc.x,toY:vc.y,color:'#d95a45',missed:true});tag(vc.x,vc.y,ox,oy,r.missInfo.shortBanner,'#5e1717',4,{fg:'#f7e6dc',bd:'#e6b8a2a8',lw:1.15,fs:12});return`${sh.name} ${r.missInfo.logDetail}`;};
+ const foc=(id,ab,hx,hy)=>{s.units.forEach(x=>x.flashTimer=0);startUnitTurn(s,u(id));s.selectedAbilityId=ab;refreshActiveOverlays(s);hx!=null&&(s.hoverTile=s.cursorTile={x:hx,y:hy});return s;};
 
  if(shot==='combo'){
-  mk(1,'m:1:4|c:2:1|l:4:1|v:5:5|p1:7:3|p2:5:3|m1:8:1|b1:8:5|m2:7:5',['high_head','steam_condenser']);
-  u('c').statuses.overwatch=1;fx({kind:'flood_wave',tiles:fl('aqueduct_weir').affectedTiles});
-  set('p1',7,3,{alive:true,hp:6});const g2=set('p2',5,3,{alive:true,hp:7});
-  tag(2,3,-16,52,'FLOOD CRASH -6','#056',3);s.steamClouds.push({x:4,y:1,turns:2},{x:5,y:1,turns:2});
-  log([['Maren opened Central Weir — Flood hit Guards (-6)!','water'],['Lin dropped Steam (-35% hit; Condenser +2 HP).','water'],[miss(u('m1'),u('l'),91,34,68),'miss']]);
-  return foc('v','conductive_surge',g2.x,g2.y);
+  mk(1,'m:1:4|c:2:1|l:4:1|v:5:5|p2:3:3|p1:5:3|m1:8:1|b1:8:2|m2:7:5',['high_head','steam_condenser']);
+  u('c').statuses.overwatch=1;u('p1').hp=6;u('p2').hp=10;
+  const gp=previewGateToggle(s,'aqueduct_weir','ally');gp.canTriggerNow=true;
+  fl('aqueduct_weir');
+  set('p2',6,3,{alive:true,hp:5});set('p1',7,3,{alive:true,hp:4});
+  const sw=gp.sweeps;sw[0]&&Object.assign(sw[0],{fromX:1.9,toX:2.95,damage:4,outcome:'swept'});sw[1]&&Object.assign(sw[1],{fromX:5.5,toX:7,damage:6,outcome:'wall_crash'});
+  fx({kind:'flood_wave',tiles:gp.affectedTiles,flowDx:1,flowDy:0});s.steamClouds.push({x:4,y:1,turns:2},{x:5,y:1,turns:2});
+  log([['Maren cranked Central Weir — Flood swept Guards (-6)!','water'],['Lin veiled Steam (-35% hit; Condenser +2 HP).','water'],[miss(u('m1'),u('l'),91,28,68),'miss']]);
+  foc('m','crank_valve');s.hoverGateId='aqueduct_weir';s.hoverGatePreview=gp;s.cameraZoom=1.07;return s;
  }
  if(shot==='drydock'){
   mk(2,'c:5:2|l:3:2|m:1:3|v:1:5|cp:6:6|p2:7:2|p1:2:5|b1:5:0|m1:8:1',['winch_mk2']);
@@ -43,8 +46,7 @@ function buildShowcaseState(shot,seed){
   Object.assign(s.stats,{damageDealt:62,kills:5,combosTriggered:5,floodSweeps:2,waterChains:3,enemyShotsMissed:3});
   log([['Vesper chained Conductive Surge across North Sluice!','kill'],['Grand Sluice cleared in 4 rounds — Rank S!','combo']]);
   evaluateMatchOutcome(s);s.relicDraft||=buildRelicDraft(s);
-  if(s.relicDraft?.options?.[1])draftHydraulicRelic(s,s.relicDraft.options[1].id);
-  return s;
+  const o=s.relicDraft?.options?.[1];o&&draftHydraulicRelic(s,o.id);return s;
  }
  mk(0);fl('north_sluice');put('l:1:2|c:4:7|v:2:3|m:1:4|p1:6:0|p2:4:3|b1:7:2|m2:5:5|m1:9:1');
  const p1=u('p1'),p2=u('p2'),br=u('b1'),mr=u('m');
