@@ -1,144 +1,144 @@
-// Unified speed-initiative turn queue, contiguous ally switching, undo stack, and victory ranking.
-import { getAbility } from './abilities.js';
-import { refreshEnemyIntents } from './ai.js';
-import { createRng } from './config.js';
-import { initializeHydraulics } from './hydraulics.js';
-import { getMapConfig } from './maps.js';
-import { computeAbilityTargets, computeReachableTiles } from './pathfinding.js';
-import { parseCanalGrid } from './terrain.js';
-import { createUnit } from './units.js';
+// Unified turn queue, relic drafting, Boss escalation, passive gate hover & novice hints.
+import {getAbility as abBy,isAbilityReady as abOk} from './abilities.js';
+import {refreshEnemyIntents as refAI} from './ai.js';
+import {COMBAT_RULES as R,createRng} from './config.js';
+import {initializeHydraulics as initH,previewGateToggle as prevGate} from './hydraulics.js';
+import {getMapConfig} from './maps.js';
+import {computeAbilityTargets as abTgts,computeReachableTiles as reach} from './pathfinding.js';
+import {buildRelicDraft,hasRelic} from './relics.js';
+import {getTile as gT,hasSteamAt as stmAt,parseCanalGrid as parseG} from './terrain.js';
+import {checkBossOverpressure as chkBoss,createUnit} from './units.js';
 
-export const buildTurnOrder = (units) =>
-  units.filter((u) => u.alive).sort((a, b) => (b.speed - a.speed) || (a.faction === b.faction ? a.id.localeCompare(b.id) : a.faction === 'ally' ? -1 : 1)).map((u) => u.id);
+export const buildTurnOrder=us=>us.filter(u=>u.alive).sort((a,b)=>(b.speed-a.speed)||(a.faction===b.faction?a.id.localeCompare(b.id):a.faction==='ally'?-1:1)).map(u=>u.id);
+export const getUnitById=(s,id)=>s.units.find(u=>u.id===id)??null;
+export const getActiveUnit=s=>getUnitById(s,s.activeUnitId);
+export const addLog=(s,text,tone='normal')=>{s.combatLog.unshift({id:`${s.round}-${s.combatLog.length}`,round:s.round,text,tone});if(s.combatLog.length>24)s.combatLog.length=24;};
+const SK='damageDealt,kills,combosTriggered,floodSweeps,waterChains,highGroundHits,flankHits,enemyShotsMissed,gatesToggled'.split(',');
+const clrOv=s=>Object.assign(s,{reachableMap:new Map(),cameFromMap:new Map(),rangeTiles:new Set(),validTargets:new Set()});
+const hasF=(s,f)=>s.units.some(u=>u.alive&&u.faction===f),NIL=null;
+const HINTS=[
+ ['Step 1 · Move/Gate','Click blue tile or hover Gate [G] for flood preview.'],
+ ['Step 2 · Act/Sluice','Pick skill [1–3], then click foe or Brass Gate.'],
+ ['Tip · Brass Sluices','Maren [3] Crank or Vesper [3] Pulse floods foes!'],
+ ['Combo · Volt Water','Vesper [2] Conductive Surge chains wet foes!'],
+];
 
-export function createBattleState(stageIndex = 0, seed = 7) {
-  const map = getMapConfig(stageIndex);
-  const gates = map.gates.map((g) => ({ ...g, channel: g.channel.map(([x, y]) => [x, y]) }));
-  const allies = map.allies.map((a, i) => createUnit(a, i));
-  const enemies = map.enemies.map((e, i) => createUnit(e, i));
-  const units = [...allies, ...enemies];
-  const state = {
-    stageIndex: map.index, mapId: map.id, mapName: map.name, biomeKey: map.biome, subtitle: map.subtitle, parTurns: map.parTurns,
-    rng: createRng(seed + stageIndex * 31), grid: parseCanalGrid(map.grid, gates), gates, units, turnOrder: buildTurnOrder(units),
-    activeUnitId: null, round: 1, selectedAbilityId: null, hoverTile: null, cursorTile: { x: allies[0].x, y: allies[0].y },
-    reachableMap: new Map(), cameFromMap: new Map(), rangeTiles: new Set(), validTargets: new Set(), undoSnapshot: null,
-    steamClouds: [], mortars: [], combatLog: [], effects: [], particles: [], shakeTime: 0, shakeMag: 0, showThreat: false,
-    outcome: null, busy: false, showTitle: false,
-    stats: { damageDealt: 0, kills: 0, combosTriggered: 0, floodSweeps: 0, waterChains: 0, highGroundHits: 0, flankHits: 0, enemyShotsMissed: 0, gatesToggled: 0 },
-  };
-  initializeHydraulics(state);
-  addLog(state, `${map.name}: ${map.subtitle}`, 'water');
-  advanceToNextReadyUnit(state);
-  refreshEnemyIntents(state);
-  return state;
+export function createBattleState(src=0,seed=7,opts={}){
+ const m=typeof src==='object'&&src?src:getMapConfig(src),df=opts.difficulty==='master'?'master':'standard',sk=Boolean(opts.isSkirmish||m.isSkirmish);
+ const ss=sk?(opts.skirmishSeed??m.seed??seed):NIL,gs=m.gates.map(g=>({...g,channel:g.channel.map(p=>[...p])}));
+ const al=m.allies.map((a,i)=>createUnit(a,i,df)),us=[...al,...m.enemies.map((e,i)=>createUnit(e,i,df))];
+ const s=clrOv({
+  stageIndex:sk?-1:m.index,mapId:m.id,mapName:m.name,biomeKey:m.biome,subtitle:m.subtitle,parTurns:m.parTurns,
+  difficulty:df,isSkirmish:sk,skirmishSeed:ss,relics:[...(opts.relics??[])],relicDraft:NIL,
+  rng:createRng((ss??seed)+Math.max(0,m.index)*31),grid:parseG(m.grid,gs),gates:gs,units:us,
+  turnOrder:buildTurnOrder(us),activeUnitId:NIL,round:1,selectedAbilityId:NIL,hoverTile:NIL,hoverGateId:NIL,
+  hoverGatePreview:NIL,cursorTile:{x:al[0].x,y:al[0].y},undoSnapshot:NIL,steamClouds:[],mortars:[],combatLog:[],effects:[],
+  particles:[],shakeTime:0,shakeMag:0,showThreat:false,outcome:NIL,busy:false,showTitle:false,lastTurnSummary:'',
+  tutorialHint:NIL,tutorialFlags:{moved:false,attacked:false,gate:false,dismissed:Boolean(opts.skipTutorial||sk||m.index!==0)},
+  stats:Object.fromEntries(SK.map(k=>[k,0])),
+ });
+ initH(s);addLog(s,`${m.name}: ${m.subtitle}`,'water');
+ advanceToNextReadyUnit(s);refAI(s);refreshTutorialHint(s);return s;
 }
 
-export const getUnitById = (state, id) => state.units.find((u) => u.id === id) ?? null;
-export const getActiveUnit = (state) => getUnitById(state, state.activeUnitId);
-
-export function addLog(state, text, tone = 'normal') {
-  state.combatLog.unshift({ id: `${state.round}-${state.combatLog.length}`, round: state.round, text, tone });
-  if (state.combatLog.length > 24) state.combatLog.length = 24;
+export function updateHoverGate(s){
+ const t=s.hoverTile?gT(s.grid,s.hoverTile.x,s.hoverTile.y):null;
+ if(!t?.gateId){s.hoverGateId=s.hoverGatePreview=null;return;}
+ s.hoverGateId=t.gateId;
+ const gp=prevGate(s,t.gateId,'ally'),a=getActiveUnit(s),k=`${t.x},${t.y}`;
+ if(gp)gp.canTriggerNow=Boolean(a?.faction==='ally'&&!a.actionUsedThisTurn&&!s.outcome&&a.abilities.some(id=>{const ab=abBy(id);return ab?.canToggleGate&&abOk(a,id)&&abTgts(s,a,ab,a).validTargets.has(k);}));
+ s.hoverGatePreview=gp;
 }
 
-export function refreshActiveOverlays(state) {
-  const unit = getActiveUnit(state);
-  if (!unit?.alive || unit.faction !== 'ally' || state.outcome) {
-    state.reachableMap = new Map(); state.cameFromMap = new Map(); state.rangeTiles = new Set(); state.validTargets = new Set();
-    return;
-  }
-  if (!unit.movedThisTurn) {
-    const { reachable, cameFrom } = computeReachableTiles(state, unit);
-    state.reachableMap = reachable; state.cameFromMap = cameFrom;
-  } else { state.reachableMap = new Map(); state.cameFromMap = new Map(); }
-
-  const abId = state.selectedAbilityId ?? unit.abilities[0];
-  state.selectedAbilityId = abId;
-  const ab = getAbility(abId);
-  if (ab && !unit.actionUsedThisTurn && (unit.cooldowns[abId] ?? 0) <= 0) {
-    const { rangeTiles, validTargets } = computeAbilityTargets(state, unit, ab, unit);
-    state.rangeTiles = rangeTiles; state.validTargets = validTargets;
-  } else { state.rangeTiles = new Set(); state.validTargets = new Set(); }
+export function refreshTutorialHint(s){
+ const f=s.tutorialFlags;
+ if(!f||f.dismissed||s.outcome||s.isSkirmish||s.stageIndex!==0||s.round>2){s.tutorialHint=null;return;}
+ const n=!f.moved&&!f.attacked?0:f.moved&&!f.attacked&&!f.gate?1:!f.gate?2:!s.stats.waterChains?3:-1;
+ s.tutorialHint=n<0?null:{step:n,title:HINTS[n][0],text:HINTS[n][1],highlightTiles:n<3&&s.gates[0]?[{x:s.gates[0].x,y:s.gates[0].y}]:[]};
 }
 
-export function startUnitTurn(state, unit) {
-  state.activeUnitId = unit.id;
-  unit.movedThisTurn = false; unit.actionUsedThisTurn = false; unit.statuses.overwatch = 0; unit.statuses.braced = 0;
-  state.undoSnapshot = null;
-  for (const k of Object.keys(unit.cooldowns)) if (unit.cooldowns[k] > 0) unit.cooldowns[k] -= 1;
-  state.selectedAbilityId = unit.abilities[0] ?? null;
-  state.cursorTile = { x: unit.x, y: unit.y };
-  refreshActiveOverlays(state);
+export const dismissTutorialHint=s=>{if(s.tutorialFlags)s.tutorialFlags.dismissed=true;s.tutorialHint=null;};
+
+export function refreshActiveOverlays(s){
+ const u=getActiveUnit(s);clrOv(s);
+ if(u?.alive&&u.faction==='ally'&&!s.outcome){
+  if(!u.movedThisTurn&&(u.moveRemaining??u.move)>0){const r=reach(s,u);s.reachableMap=r.reachable;s.cameFromMap=r.cameFrom;}
+  const id=s.selectedAbilityId??u.abilities[0],ab=abBy(id);s.selectedAbilityId=id;
+  if(ab&&!u.actionUsedThisTurn&&abOk(u,id)){const t=abTgts(s,u,ab,u);s.rangeTiles=t.rangeTiles;s.validTargets=t.validTargets;}
+ }
+ updateHoverGate(s);
 }
 
-export function evaluateMatchOutcome(state) {
-  if (!state.units.some((u) => u.alive && u.faction === 'enemy')) { state.outcome = 'victory'; refreshActiveOverlays(state); return 'victory'; }
-  if (!state.units.some((u) => u.alive && u.faction === 'ally')) { state.outcome = 'defeat'; refreshActiveOverlays(state); return 'defeat'; }
-  return null;
+export function startUnitTurn(s,u){
+ s.activeUnitId=u.id;u.movedThisTurn=u.actionUsedThisTurn=false;
+ u.moveRemaining=Math.max(1,u.move-(u.statuses.pinned>0?R.pinPen:0));
+ u.statuses.overwatch=u.statuses.braced=u.statuses.counter=0;s.undoSnapshot=null;
+ for(const k of Object.keys(u.cooldowns))if(u.cooldowns[k]>0)u.cooldowns[k]--;
+ s.selectedAbilityId=u.abilities[0]??null;s.cursorTile={x:u.x,y:u.y};refreshActiveOverlays(s);
 }
 
-function startNewRound(state) {
-  state.round += 1;
-  for (const u of state.units) {
-    if (u.alive) u.actedThisRound = false;
-    if (u.statuses.tethered > 0) u.statuses.tethered -= 1;
-    if (u.statuses.exposed > 0) u.statuses.exposed -= 1;
-  }
-  for (const c of state.steamClouds) c.turns -= 1;
-  state.steamClouds = state.steamClouds.filter((c) => c.turns > 0);
-  state.turnOrder = buildTurnOrder(state.units);
-  addLog(state, `Round ${state.round} begins — turn order refreshed.`, 'normal');
+export function grantKineticValveMove(s,u){
+ if(!u?.alive||u.faction!=='ally'||!hasRelic(s,'kinetic_valve'))return false;
+ if(u.movedThisTurn){u.movedThisTurn=false;u.moveRemaining=R.kinMove;}else u.moveRemaining=(u.moveRemaining??u.move)+R.kinMove;
+ return true;
 }
 
-export function advanceToNextReadyUnit(state) {
-  if (evaluateMatchOutcome(state)) return null;
-  state.turnOrder = buildTurnOrder(state.units);
-  let next = state.turnOrder.map((id) => getUnitById(state, id)).find((u) => u?.alive && !u.actedThisRound);
-  if (!next) {
-    startNewRound(state);
-    next = state.turnOrder.map((id) => getUnitById(state, id)).find((u) => u?.alive && !u.actedThisRound);
-  }
-  if (next) startUnitTurn(state, next);
-  refreshEnemyIntents(state);
-  return next;
+export function evaluateMatchOutcome(s){
+ const r=!hasF(s,'enemy')?'victory':!hasF(s,'ally')?'defeat':null;
+ if(!r)return null;
+ s.outcome=r;s.tutorialHint=null;
+ if(r==='victory'&&!s.isSkirmish&&s.stageIndex>=0&&s.stageIndex<3&&!s.relicDraft)s.relicDraft=buildRelicDraft(s);
+ refreshActiveOverlays(s);return r;
 }
 
-export function getContiguousReadyAllies(state) {
-  const block = [];
-  for (const id of state.turnOrder) {
-    const u = getUnitById(state, id);
-    if (!u?.alive || u.actedThisRound) continue;
-    if (u.faction !== 'ally') break;
-    block.push(u);
-  }
-  return block;
+function startNewRound(s){
+ if(hasRelic(s,'steam_condenser'))for(const u of s.units)if(u.alive&&u.faction==='ally'&&u.hp<u.maxHp&&stmAt(s,u.x,u.y)){const h=Math.min(R.stmHeal,u.maxHp-u.hp);u.hp+=h;addLog(s,`Condenser +${h} HP (${u.name}).`,'water');}
+ s.round++;
+ for(const u of s.units){
+  if(u.alive){u.actedThisRound=false;if(chkBoss(u,s.round))addLog(s,`${u.name}: PHASE 2 OVERPRESSURE!`,'miss');}
+  for(const k of['tethered','exposed','pinned','shredded','thermalShock'])if(u.statuses[k]>0)u.statuses[k]--;
+ }
+ s.steamClouds=s.steamClouds.filter(c=>(c.turns-=1)>0);s.turnOrder=buildTurnOrder(s.units);
+ s.lastTurnSummary=`R${s.round} — ${s.stats.kills} KO · ${s.stats.combosTriggered} combos · ${s.stats.gatesToggled} gates.`;
+ addLog(s,`Round ${s.round} begins.`,'normal');refreshTutorialHint(s);
 }
 
-export function switchReadyAlly(state, targetId = null) {
-  const active = getActiveUnit(state);
-  if (!active || active.faction !== 'ally' || state.busy || state.outcome || active.movedThisTurn || active.actionUsedThisTurn) return false;
-  const block = getContiguousReadyAllies(state);
-  if (block.length <= 1) return false;
-  const chosen = targetId ? block.find((u) => u.id === targetId) : block[(block.findIndex((u) => u.id === active.id) + 1) % block.length];
-  if (!chosen || chosen.id === active.id) return false;
-  startUnitTurn(state, chosen);
-  return true;
+const nextReady=s=>s.turnOrder.map(id=>getUnitById(s,id)).find(u=>u?.alive&&!u.actedThisRound)??null;
+
+export function advanceToNextReadyUnit(s){
+ if(evaluateMatchOutcome(s))return null;
+ s.turnOrder=buildTurnOrder(s.units);let nx=nextReady(s);
+ if(!nx){startNewRound(s);nx=nextReady(s);}
+ if(nx)startUnitTurn(s,nx);refAI(s);return nx;
 }
 
-export const saveUndoMove = (state, u) => { state.undoSnapshot = { unitId: u.id, x: u.x, y: u.y, facing: u.facing }; };
-
-export function undoLastMove(state) {
-  const u = getActiveUnit(state);
-  if (!u || !state.undoSnapshot || state.undoSnapshot.unitId !== u.id || u.actionUsedThisTurn) return false;
-  u.x = state.undoSnapshot.x; u.y = state.undoSnapshot.y; u.renderX = u.x; u.renderY = u.y; u.facing = state.undoSnapshot.facing;
-  u.movedThisTurn = false; state.undoSnapshot = null;
-  refreshActiveOverlays(state);
-  return true;
+export function getContiguousReadyAllies(s){
+ const b=[];
+ for(const id of s.turnOrder){const u=getUnitById(s,id);if(!u?.alive||u.actedThisRound)continue;if(u.faction!=='ally')break;b.push(u);}
+ return b;
 }
 
-export function computeMissionRank(state) {
-  if (state.outcome !== 'victory') return 'F';
-  const surv = state.units.filter((u) => u.faction === 'ally' && u.alive).length;
-  const pts = surv * 25 + (state.round <= state.parTurns ? 25 : Math.max(0, 25 - (state.round - state.parTurns) * 8)) + state.stats.combosTriggered * 8 + state.stats.floodSweeps * 10 + state.stats.enemyShotsMissed * 5;
-  return pts >= 120 ? 'S' : pts >= 90 ? 'A' : 'B';
+export function switchReadyAlly(s,tid=null){
+ const a=getActiveUnit(s);
+ if(!a||a.faction!=='ally'||s.busy||s.outcome||a.movedThisTurn||a.actionUsedThisTurn)return false;
+ const b=getContiguousReadyAllies(s);if(b.length<=1)return false;
+ const ch=tid?b.find(u=>u.id===tid):b[(b.findIndex(u=>u.id===a.id)+1)%b.length];
+ if(!ch||ch.id===a.id)return false;
+ startUnitTurn(s,ch);return true;
+}
+
+export const saveUndoMove=(s,u)=>{s.undoSnapshot={unitId:u.id,x:u.x,y:u.y,facing:u.facing,moveRemaining:u.moveRemaining};};
+
+export function undoLastMove(s){
+ const u=getActiveUnit(s),sn=s.undoSnapshot;
+ if(!u||!sn||sn.unitId!==u.id||u.actionUsedThisTurn)return false;
+ Object.assign(u,{x:sn.x,y:sn.y,renderX:sn.x,renderY:sn.y,facing:sn.facing,moveRemaining:sn.moveRemaining,movedThisTurn:false});
+ s.undoSnapshot=null;refreshActiveOverlays(s);return true;
+}
+
+export function computeMissionRank(s){
+ if(s.outcome!=='victory')return'F';
+ const al=s.units.filter(u=>u.faction==='ally'),sv=al.filter(u=>u.alive).length,x=s.stats;
+ const pt=sv*25+(s.difficulty==='master'?15:0)+Math.max(0,25-Math.max(0,s.round-s.parTurns)*8)+x.combosTriggered*8+x.floodSweeps*10+x.enemyShotsMissed*5;
+ return pt>=120&&sv===al.length?'S':pt>=90?'A':'B';
 }

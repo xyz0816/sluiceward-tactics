@@ -1,239 +1,196 @@
-// Interleaved per-tile contours, post-move previews, enemy intent arcs, lightning, particles, and non-overlapping callouts.
-import { getAbility } from './abilities.js';
-import { drawRoundedRect, isoDiamond, isoProject, tracePoly } from './board-geometry.js';
-import { previewAttack } from './combat.js';
-import { previewGateToggle } from './hydraulics.js';
-import { computeAbilityTargets, findShortestPath } from './pathfinding.js';
-import { getActiveUnit, getUnitById } from './state.js';
-import { getDirectionalCover, getTile } from './terrain.js';
+// Overlays, gate flow, forked arcs & zero-overlap callouts.
+import{getAbility as abBy}from'./abilities.js';
+import{drawRoundedRect as rr,isoDiamond as isoD,isoProject as isoP,tracePoly as tp}from'./board-geometry.js';
+import{previewAttack as atkP}from'./combat.js';
+import{previewGateToggle as gateP}from'./hydraulics.js';
+import{computeAbilityTargets as abTgt,findShortestPath as sPath}from'./pathfinding.js';
+import{getActiveUnit as actU,getUnitById as uBy}from'./state.js';
+import{getDirectionalCover as dCov,getTile as gT}from'./terrain.js';
 
-const EDGES = [[0, -1, 0, 1], [1, 0, 1, 2], [0, 1, 2, 3], [-1, 0, 3, 0]];
-const FONT = '"Avenir Next",system-ui,sans-serif';
+const ED=[[0,-1,0,1],[1,0,1,2],[0,1,2,3],[-1,0,3,0]],F='"Avenir Next",system-ui,sans-serif',TAU=6.2832;
+const OF=[[0,0],[0,-22],[0,-46],[0,-72],[0,32]];
+for(const [x,y]of [[44,-18],[76,8],[58,-40],[88,-16],[88,-48],[128,-24],[52,24]])OF.push([x,y],[-x,y]);
+const {sin,cos,min,max,abs,round,hypot,atan2}=Math,cl=(v,a,b)=>max(a,min(b,v));
+const ln=(c,a,b,x,y)=>{c.beginPath();c.moveTo(a,b);c.lineTo(x,y);c.stroke();};
+const arc=(c,x,y,r,f)=>{c.fillStyle=f;c.beginPath();c.arc(x,y,r,0,TAU);c.fill();};
+const fl=(c,f,s,w,d)=>{if(f){c.fillStyle=f;c.fill();}if(s){c.strokeStyle=s;if(w)c.lineWidth=w;if(d)c.setLineDash(d);c.stroke();}};
+const pj=(tf,g,x,y)=>{const p=isoP(tf,x,y,gT(g,x,y)?.elevation??1);return[p.cx,p.cy];};
+const foes=us=>us.filter(u=>u.alive&&u.faction==='enemy'),foeAt=(us,f,x,y)=>us.find(u=>u.alive&&u.faction!==f&&u.x===x&&u.y===y);
+const tag=(o,cx,cy,ax,ay,tx,bg,fg,pr=2,al=1)=>o.push({cx,cy,ax,ay,tx,bg,fg:fg||'#fffdf7',pr,al});
+const box=(o,a,b,x,y,p=0)=>o.push({x:min(a,x)-p,y:min(b,y)-p,w:abs(a-x)+p*2,h:abs(b-y)+p*2});
+const pF=(c,pts,f,st,lw=2,d=[])=>{c.save();tp(c,pts);fl(c,f,st,lw,d);c.restore();};
+const stP=(c,pts,cl0,lw,bl=0,d=[])=>{c.save();c.strokeStyle=cl0;c.lineWidth=lw;c.lineCap=c.lineJoin='round';c.setLineDash(d);if(bl){c.shadowColor=cl0;c.shadowBlur=bl;}c.beginPath();pts.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.stroke();c.restore();};
+const ovA=(a,b,p=4)=>max(0,min(a.x+a.w+p,b.x+b.w)-max(a.x-p,b.x))*max(0,min(a.y+a.h+p,b.y+b.h)-max(a.y-p,b.y));
 
-function contour(ctx, tf, tile, keys, fill, stroke, lw = 2.2, dash = []) {
-  const { cx, cy } = isoProject(tf, tile.x, tile.y, tile.elevation), d = isoDiamond(tf, cx, cy, 1.5);
-  ctx.save();
-  if (fill) { tracePoly(ctx, d); ctx.fillStyle = fill; ctx.fill(); }
-  ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.setLineDash(dash);
-  for (const [dx, dy, e0, e1] of EDGES) if (!keys.has(`${tile.x + dx},${tile.y + dy}`)) { ctx.beginPath(); ctx.moveTo(d[e0].x, d[e0].y); ctx.lineTo(d[e1].x, d[e1].y); ctx.stroke(); }
-  ctx.restore();
+function contour(c,tf,t,ks,f,st,lw=2,d=[]){
+ const {cx,cy}=isoP(tf,t.x,t.y,t.elevation),dm=isoD(tf,cx,cy,1.5);
+ c.save();if(f){tp(c,dm);fl(c,f);}c.strokeStyle=st;c.lineWidth=lw;c.setLineDash(d);
+ for(const [dx,dy,e0,e1]of ED)if(!ks.has(`${t.x+dx},${t.y+dy}`))ln(c,dm[e0].x,dm[e0].y,dm[e1].x,dm[e1].y);
+ c.restore();
 }
 
-export function buildOverlayContext(state) {
-  const active = getActiveUnit(state), isAlly = active?.faction === 'ally' && !state.outcome;
-  const moveKeys = isAlly ? new Set(state.reachableMap.keys()) : new Set();
-  const rangeKeys = isAlly ? state.rangeTiles : new Set();
-  const threatKeys = new Set(), waterCircuitKeys = new Set(), gatePreviewKeys = new Set();
-  let gateWillOpen = true, hoverAttackPreview = null, hoverGatePreview = null;
-
-  if (state.showThreat) {
-    for (const f of state.units) {
-      if (!f.alive || f.faction !== 'enemy') continue;
-      const fab = getAbility(f.abilities[0]);
-      if (fab) for (const k of computeAbilityTargets(state, f, fab, f).rangeTiles) threatKeys.add(k);
-    }
+export function buildOverlayContext(s){
+ const {units:us,grid:g,hoverTile:hv,validTargets:vt,outcome:oc,hoverGatePreview:hgp,hoverGateId:hgi}=s;
+ const a=actU(s),al=a?.faction==='ally'&&!oc,th=new Set(),wc=new Set(),gp=new Set(),hk=new Set();
+ const mv=al?new Set(s.reachableMap.keys()):new Set(),rg=al?s.rangeTiles:new Set();
+ let hp=null,gate=hgp??(hgi?gateP(s,hgi):null);
+ for(const h of s.tutorialHint?.highlightTiles??[])hk.add(Array.isArray(h)?`${h[0]},${h[1]}`:`${h.x},${h.y}`);
+ if(s.showThreat)for(const f of foes(us)){const ab=abBy(f.abilities[0]);if(ab)for(const k of abTgt(s,f,ab,f).rangeTiles)th.add(k);}
+ if(al&&hv){
+  const ab=abBy(s.selectedAbilityId),{x,y}=hv,ht=gT(g,x,y);
+  if(ht?.gateId&&!gate)gate=gateP(s,ht.gateId);
+  if(ab&&vt.has(`${x},${y}`)&&!(ht?.gateId&&ab.canToggleGate)){
+   const tgt=foeAt(us,a.faction,x,y);
+   if(tgt){hp=atkP(s,a,tgt,ab);if(hp.conductive.active)for(const w of hp.conductive.waterTiles)wc.add(`${w.x},${w.y}`);}
   }
-  if (isAlly && state.hoverTile) {
-    const ab = getAbility(state.selectedAbilityId), hk = `${state.hoverTile.x},${state.hoverTile.y}`;
-    if (ab && state.validTargets.has(hk)) {
-      const ht = getTile(state.grid, state.hoverTile.x, state.hoverTile.y);
-      if (ht?.gateId && ab.canToggleGate) {
-        hoverGatePreview = previewGateToggle(state, ht.gateId);
-        if (hoverGatePreview) { gateWillOpen = hoverGatePreview.willOpen; for (const c of hoverGatePreview.affectedTiles) gatePreviewKeys.add(`${c.x},${c.y}`); }
-      } else {
-        const tgt = state.units.find((u) => u.alive && u.faction !== active.faction && u.x === state.hoverTile.x && u.y === state.hoverTile.y);
-        if (tgt) {
-          hoverAttackPreview = previewAttack(state, active, tgt, ab);
-          if (hoverAttackPreview.conductive.active) for (const w of hoverAttackPreview.conductive.waterTiles) waterCircuitKeys.add(`${w.x},${w.y}`);
-        }
-      }
-    }
-  }
-  return { moveKeys, rangeKeys, threatKeys, waterCircuitKeys, gatePreviewKeys, gateWillOpen, hoverAttackPreview, hoverGatePreview };
+ }
+ if(gate)for(const q of gate.affectedTiles)gp.add(`${q.x},${q.y}`);
+ return{mv,rg,th,wc,gp,hk,gate,hoverAttackPreview:hp};
 }
 
-export function renderTileInterleavedOverlays(ctx, tf, state, tile, ov, time) {
-  const k = `${tile.x},${tile.y}`, { cx, cy } = isoProject(tf, tile.x, tile.y, tile.elevation), d = isoDiamond(tf, cx, cy, 1.5), s = tf.scale;
-  if (ov.moveKeys.has(k)) contour(ctx, tf, tile, ov.moveKeys, 'rgba(54,168,255,.16)', 'rgba(86,202,255,.88)', 2.2);
-  if (ov.rangeKeys.has(k)) contour(ctx, tf, tile, ov.rangeKeys, null, 'rgba(244,108,86,.5)', 1.6, [6, 4]);
-  if (ov.threatKeys.has(k)) contour(ctx, tf, tile, ov.threatKeys, 'rgba(220,50,36,.15)', 'rgba(248,84,68,.72)', 1.7, [4, 4]);
-  if (ov.waterCircuitKeys.has(k)) contour(ctx, tf, tile, ov.waterCircuitKeys, `rgba(60,234,255,${0.18 + Math.sin(time * 6.5) * 0.06})`, '#70f8ff', 2);
-  if (ov.gatePreviewKeys.has(k)) contour(ctx, tf, tile, ov.gatePreviewKeys, ov.gateWillOpen ? 'rgba(28,206,226,.32)' : 'rgba(228,168,42,.26)', ov.gateWillOpen ? '#60f7ff' : '#ffd257', 2.4);
-
-  const active = getActiveUnit(state);
-  if (active?.faction === 'ally' && !state.outcome && state.validTargets.has(k)) {
-    const ab = getAbility(state.selectedAbilityId), isGate = tile.gateId && ab?.canToggleGate, p = 0.7 + Math.sin(time * 5.2) * 0.24;
-    tracePoly(ctx, isoDiamond(tf, cx, cy, 2.5));
-    ctx.fillStyle = isGate ? 'rgba(242,188,56,.24)' : 'rgba(232,68,52,.18)'; ctx.fill();
-    ctx.strokeStyle = isGate ? `rgba(255,214,96,${p})` : `rgba(255,114,92,${p})`; ctx.lineWidth = 2.4; ctx.stroke();
-  }
-  for (const fx of state.effects) if (fx.kind === 'flood_wave' && fx.tiles.some((t) => t.x === tile.x && t.y === tile.y)) { tracePoly(ctx, d); ctx.fillStyle = `rgba(92,244,255,${fx.sticky ? 0.36 : Math.max(0, fx.ttl / fx.maxTtl) * 0.44})`; ctx.fill(); }
-  for (const m of state.mortars) if (Math.abs(tile.x - m.x) + Math.abs(tile.y - m.y) <= m.radius) {
-    ctx.save(); tracePoly(ctx, d); ctx.fillStyle = `rgba(235,68,34,${0.26 + Math.sin(time * 6) * 0.08})`; ctx.fill(); ctx.strokeStyle = '#ff6a42'; ctx.lineWidth = 2; ctx.setLineDash([5, 3]); ctx.stroke(); ctx.restore();
-  }
-  if (state.steamClouds.some((c) => c.x === tile.x && c.y === tile.y && c.turns > 0)) {
-    ctx.save();
-    for (let i = 0; i < 5; i += 1) { ctx.fillStyle = 'rgba(236,252,255,.58)'; ctx.beginPath(); ctx.arc(cx + Math.cos(i * 1.3 + time * 0.8) * 14 * s, cy + Math.sin(i * 1.7 + time * 0.9) * 6 * s - 5 * s, (11 + (i % 2) * 3.5) * s, 0, Math.PI * 2); ctx.fill(); }
-    drawRoundedRect(ctx, cx - 27 * s, cy + 6 * s, 54 * s, 12.5 * s, 4); ctx.fillStyle = 'rgba(12,54,68,.9)'; ctx.fill();
-    ctx.fillStyle = '#d6faff'; ctx.font = `800 ${Math.round(7.6 * s)}px ${FONT}`; ctx.textAlign = 'center'; ctx.fillText('STEAM -35%', cx, cy + 14.8 * s); ctx.restore();
-  }
-  const cur = state.hoverTile ?? state.cursorTile;
-  if (cur?.x === tile.x && cur?.y === tile.y) { tracePoly(ctx, d); ctx.strokeStyle = 'rgba(255,252,240,.92)'; ctx.lineWidth = 2.3; ctx.stroke(); }
+export function renderTileInterleavedOverlays(c,tf,st,t,ov,tm){
+ const {x,y,elevation:ev,gateId}=t,k=`${x},${y}`,{cx,cy}=isoP(tf,x,y,ev),D=(m=1.5)=>isoD(tf,cx,cy,m),d=D(),s=tf.scale;
+ const {mv,th,rg,wc,gp,hk,gate}=ov,{effects:ef,mortars:mt,steamClouds:sc,validTargets:vt,outcome:oc}=st;
+ for(const [set,f,col,lw,dash]of [[mv,'#269af21c','#54c6ffd1',2],[th,'#dc322424','#f85848bd',1.7,[4,4]],[rg,0,'#ff765cb8',1.8,[6,4]],[wc,`rgba(60,236,255,${.2+sin(tm*6.5)*.06})`,'#78faff',2.2]])if(set.has(k))contour(c,tf,t,set,f,col,lw,dash);
+ if(gp.has(k)){
+  const op=gate?.willOpen??true,{flowDx:dx=0,flowDy:dy=0}=gate;
+  contour(c,tf,t,gp,op?'#1cd6ea52':'#e8ac2c42',op?'#6ef8ff':'#ffd55e',2.4);
+  if(dx||dy){const vx=(dx-dy)*10*s,vy=(dx+dy)*5*s,sh=tm*1.4%1-.5,ax=cx+vx*sh*.65,ay=cy+vy*sh*.65,g=atan2(vy,vx),r=6*s;stP(c,[[ax-cos(g-.6)*r,ay-sin(g-.6)*r],[ax+cos(g)*3*s,ay+sin(g)*3*s],[ax-cos(g+.6)*r,ay-sin(g+.6)*r]],op?'#d8feff':'#ffe494',2.2*s);}
+ }
+ if(hk.has(k))pF(c,D(3*s),0,`rgba(255,222,102,${.55+sin(tm*5.4)*.35})`,2.6*s);
+ if(actU(st)?.faction==='ally'&&!oc&&vt.has(k)){const isG=gateId&&abBy(st.selectedAbilityId)?.canToggleGate,p=.75+sin(tm*5.2)*.22;pF(c,D(2.5),isG?'#f4c03a47':'#f24a383d',isG?`rgba(255,220,108,${p})`:`rgba(255,122,96,${p})`,2.5);}
+ for(const fx of ef)if(fx.kind==='flood_wave'&&fx.tiles.some(q=>q.x===x&&q.y===y))pF(c,d,`rgba(92,244,255,${fx.sticky?.3:max(0,fx.ttl/fx.maxTtl)*.4})`);
+ for(const m of mt)if(abs(x-m.x)+abs(y-m.y)<=m.radius)pF(c,d,`rgba(235,68,34,${.24+sin(tm*6)*.07})`,'#ff7048',1.9,[5,3]);
+ if(sc.some(q=>q.x===x&&q.y===y&&q.turns>0))for(let i=0;i<5;i++){
+  const px=cx+cos(i*1.3+tm*.55+x)*15*s,py=cy+sin(i*1.6+tm*.65+y)*5.5*s-(6+i%3*3.8)*s,pr=(14+i%3*3.4)*s;
+  const g=c.createRadialGradient(px-pr*.28,py-pr*.3,pr*.1,px,py,pr);g.addColorStop(0,'#f8ffffba');g.addColorStop(.55,'#c6eef657');g.addColorStop(1,'#88cada00');
+  arc(c,px,py,pr,g);
+ }
+ const cur=st.hoverTile??st.cursorTile;if(cur?.x===x&&cur?.y===y)pF(c,d,0,'#fffcf0eb',2.2);
 }
 
-export function drawLightningArc(ctx, x1, y1, x2, y2, color) {
-  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.shadowColor = color; ctx.shadowBlur = 11; ctx.beginPath(); ctx.moveTo(x1, y1);
-  for (let i = 1; i < 7; i += 1) { const f = i / 7, j = (i % 2 ? -1 : 1) * 8; ctx.lineTo(x1 + (x2 - x1) * f + j * 0.35, y1 + (y2 - y1) * f + j); }
-  ctx.lineTo(x2, y2); ctx.stroke(); ctx.restore();
+export function drawLightningArc(c,x1,y1,x2,y2,col='#52f6ff'){
+ const dx=x2-x1,dy=y2-y1,len=hypot(dx,dy)||1,nx=-dy/len,ny=dx/len,pts=[[x1,y1]];
+ for(let i=1;i<7;i++){const f=i/7,j=(i%2?1:-1)*(5+abs(sin(i*4.7+x1*.09+y2*.07))*7.5);pts.push([x1+dx*f+nx*j,y1+dy*f+ny*j]);}
+ pts.push([x2,y2]);
+ stP(c,pts,'#2ae8ff4d',8.5,14);stP(c,pts,col,3.1,8);stP(c,pts,'#fff',1.35);
+ for(const i of [2,4]){const [px,py]=pts[i],d=i===2?1:-1,br=[[px,py],[px+dx*.1+nx*d*13,py+dy*.1+ny*d*13],[px+dx*.19+nx*d*7,py+dy*.19+ny*d*18]];stP(c,br,col,1.5,5);stP(c,br,'#eefeff',.75);}
+ c.save();c.strokeStyle='#d8feff';c.lineWidth=1.4;
+ for(let k=0;k<5;k++){const a=k*1.25+x2*.05;ln(c,x2+cos(a)*3,y2+sin(a)*3,x2+cos(a)*10,y2+sin(a)*10);}c.restore();
 }
 
-function drawArrow(ctx, x1, y1, x2, y2, color) {
-  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = 3.2; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-  const a = Math.atan2(y2 - y1, x2 - x1); ctx.fillStyle = color;
-  tracePoly(ctx, [{ x: x2, y: y2 }, { x: x2 - Math.cos(a - 0.5) * 10, y: y2 - Math.sin(a - 0.5) * 10 }, { x: x2 - Math.cos(a + 0.5) * 10, y: y2 - Math.sin(a + 0.5) * 10 }]); ctx.fill(); ctx.restore();
+function drawArrow(c,x1,y1,x2,y2,col,braid){
+ for(const [cl0,w,d]of braid?[['#182430',5],['#e5b244',2.6],['#fff5cc',1.3,[4,5]]]:[[col,3]])stP(c,[[x1,y1],[x2,y2]],cl0,w,0,d);
+ const a=atan2(y2-y1,x2-x1);pF(c,[{x:x2,y:y2},{x:x2-cos(a-.5)*10,y:y2-sin(a-.5)*10},{x:x2-cos(a+.5)*10,y:y2-sin(a+.5)*10}],col);
 }
 
-export function renderTacticalArcs(ctx, tf, state, ov, callouts) {
-  const active = getActiveUnit(state), s = tf.scale;
-  const proj = (x, y) => isoProject(tf, x, y, getTile(state.grid, x, y)?.elevation ?? 1);
-
-  for (const m of state.mortars) {
-    const mp = proj(m.x, m.y); ctx.save();
-    drawRoundedRect(ctx, mp.cx - 32 * s, mp.cy - 9 * s, 64 * s, 17 * s, 4);
-    ctx.fillStyle = '#9e1d12'; ctx.fill(); ctx.strokeStyle = '#ffd280'; ctx.lineWidth = 1.4; ctx.stroke();
-    ctx.fillStyle = '#fff9ee'; ctx.font = `800 ${Math.round(8.8 * s)}px ${FONT}`; ctx.textAlign = 'center'; ctx.fillText(`MORTAR · ${m.damage}`, mp.cx, mp.cy + 3 * s); ctx.restore();
+export function renderTacticalArcs(c,tf,st,ov,out){
+ const {grid:g,units:us,mortars:mt,steamClouds:sc,hoverTile:hv,outcome:oc}=st,a=actU(st),s=tf.scale,P=(x,y)=>pj(tf,g,x,y),obs=[{x:0,y:0,w:380,h:48}];
+ for(const m of mt){
+  const [mx,my]=P(m.x,m.y);obs.push({x:mx-34*s,y:my-12*s,w:68*s,h:22*s});
+  c.save();rr(c,mx-32*s,my-9*s,64*s,17*s,4);fl(c,'#9e1d12','#ffd280',1.4);
+  c.fillStyle='#fff9ee';c.font=`800 ${round(8.8*s)}px ${F}`;c.textAlign='center';c.fillText(`MORTAR · ${m.damage}`,mx,my+3*s);c.restore();
+ }
+ const stm=sc.filter(q=>q.turns>0);
+ if(stm.length){const [sx,sy]=P(stm[0].x,stm[0].y);tag(out,sx-64*s,sy-26*s,sx-16*s,sy-8*s,'STEAM -35%','#0c4e61','#defcff',1);}
+ out._obs=obs;
+ const curve=([x1,y1],[x2,y2],col,lw,lift=34)=>{c.save();c.strokeStyle=col;c.lineWidth=lw;c.setLineDash([6,4]);c.beginPath();c.moveTo(x1,y1-16*s);c.quadraticCurveTo((x1+x2)*.5,min(y1,y2)-lift*s,x2,y2-16*s);c.stroke();c.restore();};
+ if(!oc)for(const f of foes(us))if(f.intent?.kind==='attack'){
+  const h=hv?.x===f.x&&hv?.y===f.y;if(!h&&!st.showThreat)continue;
+  const v=uBy(st,f.intent.targetId);if(v?.alive)curve(P(f.x,f.y),P(v.x,v.y),h?'#ff604cd9':'#f25c4a70',h?2.4:1.7);
+ }
+ const v=ov.hoverAttackPreview;
+ if(ov.gate&&!oc){
+  const gp=ov.gate,gt=st.gates.find(q=>q.id===gp.gateId),hp=gt?P(gt.x,gt.y):hv?P(hv.x,hv.y):null;
+  for(const sw of gp.sweeps){const [fx,fy]=P(sw.fromX,sw.fromY),[tx,ty]=P(sw.toX,sw.toY);drawArrow(c,fx,fy-8*s,tx,ty-8*s,'#62f8ff');tag(out,tx,ty-76*s,tx,ty-64*s,`FLOOD -${sw.damage}${sw.lethal?' KO':''}`,'#0a5a68','#e8fcff',3);}
+  for(const bid of gp.bossShockIds??[]){const bu=uBy(st,bid);if(bu?.alive){const [bx,by]=P(bu.x,bu.y);tag(out,bx,by-96*s,bx,by-84*s,'THERMAL SHOCK +4!','#0f738a',0,4);}}
+  if(hp)tag(out,hp[0],hp[1]-62*s,hp[0],hp[1]-34*s,`${gp.gateName}\n${gp.willOpen?'FLOOD SURGE':'DRAIN CANAL'}`,gp.willOpen?'#0c5460':'#6b470c','#eefdff',3);
+  if(!v)return;
+ }
+ if(!a||a.faction!=='ally'||!hv||oc)return;
+ if(st.reachableMap.has(`${hv.x},${hv.y}`)){
+  const path=sPath(st.cameFromMap,a.x,a.y,hv.x,hv.y);
+  if(path.length>=2){
+   stP(c,path.map(q=>P(q.x,q.y)),'#ffd65c',3,0,[7,5]);
+   const dst=path.at(-1),dt=gT(g,dst.x,dst.y),[dx,dy]=P(dst.x,dst.y),ab=abBy(st.selectedAbilityId);
+   if(ab&&!a.actionUsedThisTurn){c.save();c.strokeStyle='#ffd65c70';c.lineWidth=1.5;c.setLineDash([4,4]);for(const vk of abTgt(st,a,ab,dst).validTargets){const [vx,vy]=vk.split(',').map(Number);if(foeAt(us,a.faction,vx,vy)){const [fx,fy]=P(vx,vy);ln(c,dx,dy-8*s,fx,fy-14*s);}}c.restore();}
+   const f0=foes(us)[0],cov=f0?dCov(st,f0,{id:a.id,x:dst.x,y:dst.y,faction:'ally'}):{protected:0};
+   const lbl=[dt.elevation>=2&&'▲ HIGH',cov.protected&&'COVER -35%'].filter(Boolean).join(' · ');
+   if(lbl)tag(out,dx,dy-30*s,dx,dy-4*s,lbl,'#10283a','#7bf5ff');
+   return;
   }
-  if (state.hoverTile && !state.outcome) {
-    const foe = state.units.find((u) => u.alive && u.faction === 'enemy' && u.x === state.hoverTile.x && u.y === state.hoverTile.y);
-    const v = foe?.intent?.kind === 'attack' ? getUnitById(state, foe.intent.targetId) : null;
-    if (v?.alive) {
-      const fp = proj(foe.x, foe.y), vp = proj(v.x, v.y);
-      ctx.save(); ctx.strokeStyle = 'rgba(242,92,74,.55)'; ctx.lineWidth = 2; ctx.setLineDash([5, 5]); ctx.beginPath(); ctx.moveTo(fp.cx, fp.cy - 18 * s); ctx.lineTo(vp.cx, vp.cy - 18 * s); ctx.stroke(); ctx.restore();
-    }
-  }
-  if (!active || active.faction !== 'ally' || !state.hoverTile || state.outcome) return;
-
-  const hk = `${state.hoverTile.x},${state.hoverTile.y}`;
-  if (state.reachableMap.has(hk)) {
-    const path = findShortestPath(state.cameFromMap, active.x, active.y, state.hoverTile.x, state.hoverTile.y);
-    if (path.length >= 2) {
-      ctx.save(); ctx.strokeStyle = '#ffd257'; ctx.lineWidth = 3; ctx.setLineDash([7, 5]); ctx.beginPath();
-      path.forEach((pt, i) => { const p = proj(pt.x, pt.y); if (!i) ctx.moveTo(p.cx, p.cy); else ctx.lineTo(p.cx, p.cy); });
-      ctx.stroke(); ctx.setLineDash([]);
-      const dest = path[path.length - 1], dt = getTile(state.grid, dest.x, dest.y), dp = proj(dest.x, dest.y), ab = getAbility(state.selectedAbilityId);
-      if (ab && !active.actionUsedThisTurn) {
-        ctx.strokeStyle = 'rgba(255,210,87,.42)'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]);
-        for (const vk of computeAbilityTargets(state, active, ab, dest).validTargets) {
-          const [vx, vy] = vk.split(',').map(Number);
-          if (!state.units.some((u) => u.alive && u.faction !== active.faction && u.x === vx && u.y === vy)) continue;
-          const fp = proj(vx, vy); ctx.beginPath(); ctx.moveTo(dp.cx, dp.cy - 8 * s); ctx.lineTo(fp.cx, fp.cy - 14 * s); ctx.stroke();
-        }
-      }
-      ctx.restore();
-      const foe0 = state.units.find((u) => u.alive && u.faction === 'enemy');
-      const cov = foe0 ? getDirectionalCover(state, foe0, { id: active.id, x: dest.x, y: dest.y, faction: 'ally' }) : { protected: false };
-      const tags = [dt.elevation >= 2 && '▲ HIGH', cov.protected && 'COVER -35%'].filter(Boolean);
-      if (tags.length) callouts.push({ cx: dp.cx, cy: dp.cy - 28 * s, anchorX: dp.cx, anchorY: dp.cy - 4 * s, text: tags.join(' · '), bg: '#10283a', fg: '#7bf5ff', priority: 2 });
-      return;
-    }
-  }
-  if (ov.hoverGatePreview) {
-    const gp = ov.hoverGatePreview, hp = proj(state.hoverTile.x, state.hoverTile.y);
-    for (const sw of gp.sweeps) {
-      const fp = proj(sw.fromX, sw.fromY), tp = proj(sw.toX, sw.toY);
-      drawArrow(ctx, fp.cx, fp.cy - 8 * s, tp.cx, tp.cy - 8 * s, '#5cf6ff');
-      callouts.push({ cx: tp.cx, cy: tp.cy - 54 * s, anchorX: tp.cx, anchorY: tp.cy - 12 * s, text: `FLOOD -${sw.damage}${sw.lethal ? ' KO' : ''}`, bg: '#0a5a68', fg: '#e8fcff', priority: 2 });
-    }
-    callouts.push({ cx: hp.cx, cy: hp.cy - 56 * s, anchorX: hp.cx, anchorY: hp.cy - 26 * s, text: gp.actionLabel, bg: '#0c525c', fg: '#e8fcff', priority: 3 });
-    return;
-  }
-  const prev = ov.hoverAttackPreview, tgt = prev ? getUnitById(state, prev.targetId) : null;
-  if (!prev || !tgt) return;
-  const ap = proj(active.x, active.y), hp = proj(tgt.x, tgt.y);
-  ctx.save(); ctx.strokeStyle = prev.conductive.active ? '#46f2ff' : '#ffd257'; ctx.lineWidth = 2.6; ctx.setLineDash([7, 4]);
-  ctx.beginPath(); ctx.moveTo(ap.cx, ap.cy - 18 * s); ctx.quadraticCurveTo((ap.cx + hp.cx) * 0.5, Math.min(ap.cy, hp.cy) - 42 * s, hp.cx, hp.cy - 18 * s); ctx.stroke(); ctx.restore();
-  if (prev.conductive.active) {
-    for (const foe of prev.conductive.chainedUnits) {
-      const fp = proj(foe.x, foe.y);
-      drawLightningArc(ctx, hp.cx, hp.cy - 18 * s, fp.cx, fp.cy - 18 * s, '#52f6ff');
-      callouts.push({ cx: fp.cx, cy: fp.cy - 76 * s, anchorX: fp.cx, anchorY: fp.cy - 54 * s, text: '⚡ CHAIN -4', bg: '#0b5d76', fg: '#e8fcff', priority: 2 });
-    }
-  }
-  if (prev.displacement) {
-    const dp = prev.displacement, dPos = proj(dp.toX, dp.toY);
-    drawArrow(ctx, hp.cx, hp.cy - 10 * s, dPos.cx, dPos.cy - 10 * s, '#ffd257');
-    const tag = dp.outcome === 'whirlpool' ? 'WHIRLPOOL +6!' : dp.outcome === 'wall_crash' || dp.outcome === 'unit_crash' ? 'CRASH +2' : dp.mode === 'pull' ? 'DRAG 2' : 'PUSH 2';
-    callouts.push({ cx: dPos.cx - 8 * s, cy: dPos.cy - 22 * s, anchorX: dPos.cx, anchorY: dPos.cy - 6 * s, text: tag, bg: '#132a3c', fg: '#ffd257', priority: 2 });
-  }
-  const cTag = prev.conductive.chainedUnits.length ? ` · CHAIN +${prev.conductive.chainedUnits.length}` : '';
-  callouts.push({ cx: hp.cx + (prev.displacement ? -34 * s : 0), cy: hp.cy - 78 * s, anchorX: hp.cx, anchorY: hp.cy - 54 * s, text: `${prev.hitChance}% HIT · ${prev.totalDamage} DMG${cTag}${prev.lethal ? ' · LETHAL' : ''}`, bg: prev.lethal ? '#b8281c' : prev.conductive.active ? '#0d637d' : '#12293b', fg: '#fffdf7', priority: 4 });
+ }
+ const tgt=v?uBy(st,v.targetId):null;if(!v||!tgt)return;
+ const [ax,ay]=P(a.x,a.y),[hx,hy]=P(tgt.x,tgt.y),dp=v.displacement,cn=v.conductive,topY=hy-(tgt.isBoss?86:66)*s;
+ if(dp?.mode==='pull'){drawArrow(c,hx,hy-16*s,ax,ay-16*s,'#ffe285',1);box(obs,ax,ay-22*s,hx,hy-10*s,4);}
+ else curve([ax,ay],[hx,hy],cn.active?'#4ef4ff':'#ffd65c',2.6,23);
+ if(cn.active)for(const f of cn.chainedUnits){const [fx,fy]=P(f.x,f.y);drawLightningArc(c,hx,hy-18*s,fx,fy-18*s);tag(out,fx,fy-88*s,fx,fy-66*s,`⚡ CHAIN -${v.chainDmg??4}`,'#0b5d76','#e8fcff');}
+ if(dp){
+  const [dx,dy]=P(dp.toX,dp.toY),o=dp.outcome;drawArrow(c,hx,hy-10*s,dx,dy-10*s,'#ffd65c');box(obs,hx,hy-18*s,dx,dy,8);
+  tag(out,dx+34*s,dy+22*s,dx+6*s,dy-2*s,o==='whirlpool'?'WHIRLPOOL +6!':/crash/.test(o)?'CRASH +2':dp.mode==='pull'?'DRAG 2':'PUSH 2','#132a3c','#ffd65c');
+ }
+ const sub=[cn.chainedUnits.length&&`CHAIN +${cn.chainedUnits.length}`,v.bossDousePreview&&'DOUSE',v.lethal&&'LETHAL'].filter(Boolean);
+ tag(out,hx+42*s,topY-16*s,hx+4*s,topY,`${v.hitChance}% HIT · ${v.totalDamage} DMG${sub.length?`\n${sub.join(' · ')}`:''}`,v.lethal?'#b8281c':cn.active?'#0d637d':'#12293b',0,4);
 }
 
-export function renderActiveEffects(ctx, tf, state, callouts) {
-  const s = tf.scale;
-  for (const fx of state.effects) {
-    const a = fx.sticky ? 1 : Math.max(0, Math.min(1, fx.ttl / fx.maxTtl));
-    if (fx.kind === 'tracer') {
-      const fp = isoProject(tf, fx.fromX, fx.fromY, getTile(state.grid, fx.fromX, fx.fromY)?.elevation ?? 1);
-      const tp = isoProject(tf, fx.toX, fx.toY, getTile(state.grid, fx.toX, fx.toY)?.elevation ?? 1);
-      ctx.save(); ctx.globalAlpha = a;
-      if (fx.style === 'volt') drawLightningArc(ctx, fp.cx, fp.cy - 18 * s, tp.cx, tp.cy - 18 * s, '#52f6ff');
-      else {
-        ctx.strokeStyle = fx.color ?? '#ff7a4d'; ctx.lineWidth = 3; if (fx.missed) ctx.setLineDash([7, 5]);
-        ctx.beginPath(); ctx.moveTo(fp.cx, fp.cy - 18 * s); ctx.lineTo(tp.cx + (fx.missed ? 18 * s : 0), tp.cy - (fx.missed ? 30 : 18) * s); ctx.stroke();
-        if (fx.missed) { ctx.setLineDash([]); ctx.strokeStyle = '#ffeb85'; ctx.lineWidth = 2.2; for (let i = 0; i < 6; i += 1) { const ang = (i / 6) * Math.PI * 2; ctx.beginPath(); ctx.moveTo(tp.cx, tp.cy - 20 * s); ctx.lineTo(tp.cx + Math.cos(ang) * 14 * s, tp.cy - 20 * s + Math.sin(ang) * 14 * s); ctx.stroke(); } }
-      }
-      ctx.restore();
-    } else if (fx.kind === 'callout') {
-      const p = isoProject(tf, fx.x, fx.y, getTile(state.grid, fx.x, fx.y)?.elevation ?? 1);
-      callouts.push({ cx: p.cx + (fx.ox ?? 0) * s, cy: p.cy - (fx.oy ?? 76) * s - (fx.sticky ? 0 : (1 - a) * 24), anchorX: p.cx, anchorY: p.cy - 50 * s, text: fx.text, bg: fx.bg ?? '#12293b', fg: fx.fg ?? '#fffdf7', alpha: a, priority: fx.priority ?? 3 });
-    }
+export function renderActiveEffects(c,tf,st,out){
+ const s=tf.scale,P=(x,y)=>pj(tf,st.grid,x,y);
+ for(const {kind:k,sticky:sk,ttl,maxTtl:mt,fromX:x1,fromY:y1,toX:x2,toY:y2,style:sy,color:cl0,missed:ms,x,y,ox,oy,text,bg,fg,priority:pr}of st.effects){
+  const a=sk?1:cl(ttl/mt,0,1);
+  if(k==='tracer'){
+   const [ax,ay]=P(x1,y1),[bx,by]=P(x2,y2);c.save();c.globalAlpha=a;
+   if(sy==='volt')drawLightningArc(c,ax,ay-18*s,bx,by-18*s);
+   else{
+    stP(c,[[ax,ay-18*s],[bx+(ms?18*s:0),by-(ms?30:18)*s]],cl0??'#ff7a4d',3,0,ms?[7,5]:[]);
+    if(ms){if(out._obs)for(const t of [.35,.68])out._obs.push({x:ax+(bx-ax)*t-16,y:ay+(by-ay)*t-22*s-16,w:32,h:32});c.strokeStyle='#ffeb85';c.lineWidth=1.9;for(let i=0;i<6;i++){const g=i/6*TAU;ln(c,bx+cos(g)*5*s,by-22*s+sin(g)*5*s,bx+cos(g)*12*s,by-22*s+sin(g)*12*s);}}
+   }
+   c.restore();
+  }else if(k==='callout'){
+   const [px,py]=P(x,y);tag(out,px+(ox??0)*s,py-(oy??84)*s-(sk?0:(1-a)*24),px,py-64*s,text,bg??'#12293b',fg,pr??3,a);
   }
+ }
 }
 
-export function spawnParticles(state, x, y, color, count = 12, spread = 42) {
-  for (let i = 0; i < count; i += 1) {
-    const a = (i / count) * Math.PI * 2 + state.rng.next() * 0.5, spd = spread * (0.45 + state.rng.next() * 0.75);
-    state.particles.push({ x, y, ox: 0, oy: -12, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd * 0.6 - 28, color, size: 2.5 + state.rng.next() * 2.4, ttl: 0.55, maxTtl: 0.65 });
-  }
+export function spawnParticles(st,x,y,color,n=12,sp0=42){
+ for(let i=0;i<n;i++){const a=i/n*TAU+st.rng.next()*.5,sp=sp0*(.45+st.rng.next()*.75);st.particles.push({x,y,ox:0,oy:-12,vx:cos(a)*sp,vy:sin(a)*sp*.6-28,color,size:2.5+st.rng.next()*2.4,ttl:.55,maxTtl:.65});}
 }
 
-export function updateAndRenderParticles(ctx, tf, state, dt) {
-  for (const p of state.particles) { p.ttl -= dt; p.ox += p.vx * dt; p.oy += p.vy * dt; p.vy += 110 * dt; }
-  state.particles = state.particles.filter((p) => p.ttl > 0);
-  for (const p of state.particles) {
-    const b = isoProject(tf, p.x, p.y, getTile(state.grid, Math.round(p.x), Math.round(p.y))?.elevation ?? 1);
-    ctx.save(); ctx.globalAlpha = Math.max(0, p.ttl / p.maxTtl); ctx.fillStyle = p.color;
-    ctx.beginPath(); ctx.arc(b.cx + p.ox * tf.scale, b.cy + p.oy * tf.scale, p.size * tf.scale, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-  }
+export function updateAndRenderParticles(c,tf,st,dt){
+ st.particles=st.particles.filter(p=>(p.ttl-=dt)>0);
+ for(const p of st.particles){
+  p.ox+=p.vx*dt;p.oy+=p.vy*dt;p.vy+=110*dt;
+  const [bx,by]=pj(tf,st.grid,round(p.x),round(p.y));c.save();c.globalAlpha=max(0,p.ttl/p.maxTtl);arc(c,bx+p.ox*tf.scale,by+p.oy*tf.scale,p.size*tf.scale,p.color);c.restore();
+ }
 }
 
-export function renderCalloutsNoOverlap(ctx, callouts, cw, ch, scale) {
-  if (!callouts.length) return;
-  ctx.save(); ctx.font = `800 ${Math.round(10.6 * Math.max(0.88, scale))}px ${FONT}`;
-  const boxes = callouts.sort((a, b) => (b.priority ?? 1) - (a.priority ?? 1)).map((c) => {
-    const w = ctx.measureText(c.text).width + 15, h = 21;
-    return { ...c, w, h, x: Math.max(10, Math.min(cw - w - 10, c.cx - w * 0.5)), y: Math.max(44, Math.min(ch - h - 10, c.cy - h * 0.5)) };
-  });
-  for (let pass = 0; pass < 4; pass += 1) {
-    for (let i = 0; i < boxes.length; i += 1) {
-      for (let j = i + 1; j < boxes.length; j += 1) {
-        const a = boxes[i], b = boxes[j], pad = 6;
-        if (a.x < b.x + b.w + pad && a.x + a.w + pad > b.x && a.y < b.y + b.h + pad && a.y + a.h + pad > b.y) {
-          b.y = a.y - b.h - pad >= 42 ? a.y - b.h - pad : Math.min(ch - b.h - 10, a.y + a.h + pad);
-        }
-      }
-    }
+export function renderCalloutsNoOverlap(c,list,cw,ch,sc,forbidden=[]){
+ if(!list.length)return;
+ const fs=round(10.3*max(.88,sc)),placed=[],fn=n=>`800 ${n}px ${F}`;
+ const obs=[...(list._obs??[]),...forbidden.map(o=>o.kind==='unit'?{x:o.x-3,y:o.y-6,w:o.w+6,h:o.h+6}:o)];
+ c.save();c.font=fn(fs);
+ for(const q of [...list].sort((a,b)=>(b.pr??1)-(a.pr??1))){
+  const ls=String(q.tx).split('\n'),w=max(...ls.map(l=>c.measureText(l).width))+16,h=ls.length>1?32:21;
+  let best=null,bs=Infinity;
+  for(const [dx,dy]of OF){
+   const r={x:cl(q.cx+dx-w*.5,12,cw-w-12),y:cl(q.cy+dy-h*.5,46,ch-h-12),w,h};
+   let sc2=(dx*dx+dy*dy)*.04+(dy>14?75:0);
+   for(const p of placed)sc2+=ovA(r,p,6)*26;
+   for(const o of obs)sc2+=ovA(r,o,6)*32;
+   if(sc2<bs){bs=sc2;best={...q,...r,ls};if(sc2<4)break;}
   }
-  for (const b of boxes) {
-    ctx.save(); ctx.globalAlpha = b.alpha ?? 1;
-    if (b.anchorX !== undefined && Math.abs(b.y + b.h - b.anchorY) < 95) {
-      ctx.strokeStyle = 'rgba(250,246,235,.55)'; ctx.lineWidth = 1.1; ctx.beginPath(); ctx.moveTo(b.x + b.w * 0.5, b.y + b.h); ctx.lineTo(b.anchorX, b.anchorY); ctx.stroke();
-    }
-    drawRoundedRect(ctx, b.x, b.y, b.w, b.h, 6);
-    ctx.fillStyle = b.bg; ctx.fill(); ctx.strokeStyle = 'rgba(250,246,235,.9)'; ctx.lineWidth = 1.4; ctx.stroke();
-    ctx.fillStyle = b.fg; ctx.textAlign = 'center'; ctx.fillText(b.text, b.x + b.w * 0.5, b.y + b.h * 0.69);
-    ctx.restore();
+  placed.push(best);
+ }
+ for(const {x,y,w,h,ax,ay,ls,bg,fg,al}of placed){
+  const mx=x+w*.5;c.save();c.globalAlpha=al??1;
+  if(ax!==undefined&&hypot(mx-ax,y+h*.5-ay)<190){
+   const px=cl(ax,x+8,x+w-8),py=ay<y?y:ay>y+h?y+h:y+h*.5;
+   c.strokeStyle='#fff8e4c7';c.lineWidth=1.3;ln(c,px,py,ax,ay);arc(c,ax,ay,2.5,'#fff5d6');
   }
-  ctx.restore();
+  rr(c,x,y,w,h,6);c.shadowColor='#020a1280';c.shadowBlur=7;c.shadowOffsetY=2;fl(c,bg);
+  c.shadowBlur=c.shadowOffsetY=0;fl(c,0,'#faf4e0e6',1.35);c.fillStyle=fg;c.textAlign='center';
+  if(ls.length>1){c.fillText(ls[0],mx,y+13);c.fillStyle='#ffe596';c.font=fn(max(8,fs-1));c.fillText(ls[1],mx,y+26);c.font=fn(fs);}
+  else c.fillText(ls[0],mx,y+h*.69);
+  c.restore();
+ }
+ c.restore();
 }
