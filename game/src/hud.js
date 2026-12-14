@@ -1,125 +1,91 @@
-// HUD: ribbon, SVG relics, forecast, Boss & brass plaque.
-import{getAbility as abBy,isAbilityReady as abOk}from'./abilities.js';
-import{getEffectiveArmor as effArm,previewAttack as atkP}from'./combat.js';
-import{previewGateToggle as gateP}from'./hydraulics.js';
-import{MAPS}from'./maps.js';
-import{getRelic}from'./relics.js';
-import * as S from'./state.js';
-import{getTile as gT,hasSteamAt}from'./terrain.js';
+// Semantic DOM HUD: initiative bar, SVG hydraulic relics, Move+Strike forecast & victory plaque.
+import { getAbility, isAbilityReady } from './abilities.js';
+import { getEffectiveArmor, previewAttack } from './combat.js';
+import { previewGateToggle } from './hydraulics.js';
+import { MAPS } from './maps.js';
+import { getRelic } from './relics.js';
+import { computeMissionRank, getActiveUnit, getContiguousReadyAllies, getUnitById } from './state.js';
+import { getTile, hasSteamAt } from './terrain.js';
 
-const $=i=>document.getElementById(i),T=(i,v)=>{$(i).textContent=v;},H=(i,v)=>{$(i).innerHTML=v;},C=(i,c,v)=>$(i)?.classList.toggle(c,v);
-const D=(c,h='')=>`<div class="${c}">${h}</div>`,sg=n=>(n>0?'+':'')+n;
-const mk=(p,c,h,fn,ti)=>{const e=document.createElement('button');e.type='button';e.className=c;e.innerHTML=h;if(ti)e.title=ti;if(fn)e.onclick=fn;p.appendChild(e);return e;};
-const SH={dredge_pike:'Pik',rivet_marksman:'Arq',ballast_bruiser:'Bru',boiler_captain:'Cap'};
-const TT={self:'Self',tile:'Tile',enemy:'Foe',enemy_or_gate:'Foe/Gate',gate_or_self:'Gate/Self'},K={neg:'fn',combo:'fco',volt:'fv',pos:'fp'};
-const IC={h:'M1 9c2-3 4-3 6 0s4 3 6 0M1 13c2-3 4-3 6 0s4 3 6 0M8 2v4',c:'M9 1L3 9h4l-1 6 7-8H9z',s:'M4 12h8a3 3 0 0 0 0-6 4 4 0 0 0-7-1 2.5 2.5 0 0 0-1 7z',w:'M8 2v11M5 5h6M3 10a5 5 0 0 0 10 0',b:'M8 2l5 10H3zM8 5v7M4 11a6 6 0 0 0 8 0',k:'M8 3a5 5 0 1 0 0 10A5 5 0 0 0 8 3zm0-2v14M1 8h14'};
-const ico=r=>`<svg class="ri" viewBox="0 0 16 16" stroke="${r.color}"><path d="${IC[r.id[0]]??''}"/></svg>`;
-const rw=(l,v,c='')=>D('fr',`<span>${l}</span><span class="${c}">${v}</span>`),ir=(a,b)=>D('ir',a+b);
-const st=(l,v)=>D('st',`<span>${l}</span><b>${v}</b>`),fm=(l,v,c)=>D('fm',`<span class="ml">${l}</span><span class="mv ${c}">${v}</span>`);
-const rTxt=a=>a.targetType==='self'?'Self':`${a.minRange===a.maxRange?`Rng ${a.maxRange}`:`Rng ${a.minRange}-${a.maxRange}`} · ${TT[a.targetType]??'Foe'}`;
-const rCard=(r,eq)=>D('rn',`${ico(r)}<span>${r.name}</span>`)+D('rtg',eq?'★ EQUIPPED':r.tag)+D('rds',r.desc);
-const sameF=(h,d)=>d.label===h.label||(h.label==='Tethered Primer'&&d.label==='Tether Combo')||(h.label==='Flank Angle'&&d.label==='Flank Strike');
+export function renderHud(state, handlers) { return syncHud(state, handlers); }
+export function showBannerToast(message) { return updateBannerToast(message); }
 
-export function renderHud(s,h){
- const {units:us,difficulty:df,isSkirmish:sk,stageIndex:si,relics:rl,tutorialHint:th,outcome:oc,gates,combatLog:cl}=s;
- const left=us.filter(u=>u.alive&&u.faction==='enemy').length,ms=df==='master';
- T('sl',sk?`Skirmish #${s.skirmishSeed??101}`:`${si+1}/${MAPS.length} · ${s.mapName}`);
- T('ol',left>0?`${left} Dredge Left${ms?' · MASTER':''}`:'Canal Secured');
- const sel=$('stage-select'),v=sk?'skirmish':String(si);if(sel&&sel.value!==v)sel.value=v;
- const db=$('btn-difficulty');if(db){db.textContent=ms?'Master':'Std';db.classList.toggle('mon',ms);}
- C('btn-threat','active-toggle',!!s.showThreat);
- renderRibbon(s,h);
- const hs=$('hs');hs.innerHTML='';
- for(const g of gates){const b=mk(hs,`gate-pill ${g.open?'open':'shut'}`,`<span class="gl"></span><span>${g.name}: ${g.open?'OPEN · FLOODED':'SHUT · DRY'}</span>`,0,'Hover to preview flow');b.onmouseenter=()=>h.onHoverGatePill?.(g.id);b.onmouseleave=()=>h.onHoverGatePill?.(null);}
- const rList=(rl??[]).map(getRelic).filter(Boolean);C('rs','hidden',!rList.length);
- if(rList.length)H('rs',rList.map(r=>`<div class="rp" title="${r.name}: ${r.desc}">${ico(r)}<span>${r.shortName}</span></div>`).join(''));
- const showH=!!(th&&!s.showTitle&&!oc);C('tb','hidden',!showH);if(showH)H('tt',`<b>${th.title}:</b> ${th.text}`);
- renderForecast(s);renderInspector(s);
- H('cl',cl.slice(0,6).map(i=>`<li class="le log-${i.tone}">[R${i.round}] ${i.text}</li>`).join(''));
- renderDock(s,h);renderModals(s,h);
-}
+const FOE={r:'Pik',i:'Arq',a:'Bru',o:'Cap'};
+const SVG={high_head:'M1 9q3-4 7 0t7 0M1 13q3-4 7 0t7 0M8 2v4',copper_bus:'M9 1L3 9h4l-1 6 7-8H9z',steam_condenser:'M3 12h9a3 3 0 0 0 0-6 4 4 0 0 0-8-1 3 3 0 0 0-1 7z',winch_mk2:'M8 2v11M5 5h6M3 10a5 5 0 0 0 10 0',brass_sextant:'M8 2l5 10H3zM8 5v7M4 11a6 6 0 0 0 8 0',kinetic_valve:'M8 3a5 5 0 1 0 .1 0M8 1v14M1 8h14'};
+const $=i=>document.getElementById(i),E=i=>{const e=$(i);e.innerHTML='';return e;},T=(i,v)=>($(i).textContent=v),H=(i,v)=>($(i).innerHTML=v),C=(i,c,v)=>$(i).classList.toggle(c,v),V=(i,on)=>C(i,'hidden',!on);
+const D=(c,h)=>`<div class="${c}">${h}</div>`,K=(c,h)=>D('col '+c,h),L=h=>D('row btw line',h),R=(l,v,c='')=>L(`<span>${l}</span><span class="${c}">${v}</span>`),M=(l,v,c)=>K('met',`<span>${l}</span><b class="${c}">${v}</b>`);
+const isA=u=>u.faction==='ally',sgn=v=>`${v>0?'+':''}${v}`,svg=r=>`<svg class="rsvg" viewBox="0 0 16 16" stroke="${r.color}"><path d="${SVG[r.id]||''}"/></svg>`,at=(s,x,y)=>s.units.find(u=>u.alive&&u.x===x&&u.y===y);
+const relH=(r,eq)=>D('row',`<span class="row ctr med">${svg(r)}</span><b>${r.name}</b>`)+`<i>${eq?'★ EQUIPPED':r.tag}</i><p>${r.desc}</p>`;
+const rngT=a=>{const t=a.targetType;return t==='self'?'Self':`Rng ${a.minRange===a.maxRange?a.maxRange:`${a.minRange}-${a.maxRange}`} · ${{t:'Tile',g:'Gate/Self'}[t[0]]||(t[5]?'Foe/Gate':'Foe')}`;};
+const same=(h,d)=>d.label===h.label||(/^(Tether|Flank)/.test(h.label)&&d.label[0]===h.label[0]);
+const btn=(p,c,h,fn,t)=>{const b=document.createElement('button');b.className=c;b.innerHTML=h;if(t)b.title=t;if(fn)b.onclick=fn;return p.appendChild(b);};
+function updateBannerToast(m){V('toast',m);if(m)T('toast',m);}
 
-function renderRibbon(s,h){
- T('rc',`R${s.round}`);
- const isE=S.getActiveUnit(s)?.faction==='enemy',ph=$('pi'),aid=s.activeUnitId;ph.textContent=isE?'DREDGE':'GUILD';ph.classList.toggle('en',!!isE);
- const sw=new Set(S.getContiguousReadyAllies(s).map(u=>u.id)),q=$('tq');q.innerHTML='';let n=1;
+function syncHud(s,h){
+ const {units:us,outcome:oc,isSkirmish:sk,stageIndex:si,round:rd,parTurns:pt,mapName:mn}=s,foes=us.filter(u=>u.alive&&!isA(u)).length,mst=s.difficulty==='master',act=getActiveUnit(s),en=act&&!isA(act);
+ for(const[i,t]of[['stage',sk?`Skirmish #${s.skirmishSeed||101}`:`${si+1}/${MAPS.length} · ${mn}`],['goal',foes?`${foes} Dredge Left${mst?' · MASTER':''}`:'Canal Secured'],['round',`R${rd}`],['phase',en?'DREDGE':'GUILD'],['btn-difficulty',mst?'Master':'Std']])T(i,t);
+ $('stage-select').value=sk?'skirmish':String(si);
+ C('phase','enemy',!!en);C('btn-difficulty','mst',mst);C('btn-threat','lit',!!s.showThreat);V('title-overlay',s.showTitle);V('resmod',oc);
+ const rdy=new Set(getContiguousReadyAllies(s).map(u=>u.id)),q=E('queue'),aid=s.activeUnitId;let idx=1;
  for(const id of s.turnOrder){
-  const u=S.getUnitById(s,id);if(!u?.alive)continue;
-  const {faction:fc,isBoss:bs,actedThisRound:ac,archetype:ar,sigil,hp,maxHp,name,className:cn}=u,ok=sw.has(id)&&id!==aid;
-  mk(q,`turn-chip ${fc}${bs?' boss':''}${ok?' sw':''}${id===aid?' active':''}${ac?' acted':''}`,
-   D('tct',`<span class="ti">${n++}</span><span class="ts">${bs?'BOS':fc==='ally'?name.slice(0,3):SH[ar]??sigil}</span>`)+D('thp',`<div class="thf" style="width:${Math.max(0,hp/maxHp*100|0)}%"></div>`),
-   ()=>h.onSelectUnitChip(id),`${name} (${cn}) ${hp}/${maxHp} HP${ok?' — Switch':' — Inspect'}`);
+  const u=getUnitById(s,id);if(!u?.alive)continue;
+  const bs=u.isBoss,tg=bs?'BOS':isA(u)?u.name.slice(0,3):FOE[u.archetype[1]]||u.sigil;
+  btn(q,`col ctr turn-chip ${u.faction}${bs?' boss':''}${rdy.has(id)&&id!==aid?' swap':''}${id===aid?' active':''}${u.actedThisRound?' acted':''}`,D('row',`<i>${idx++}</i><b>${tg}</b>`)+D('hpbar',`<div style="width:${u.hp>0?u.hp*100/u.maxHp|0:0}%"></div>`),()=>h.onSelectUnitChip(id),`${u.name} ${u.hp}/${u.maxHp}`);
+ }
+ const gs=E('gates'),hg=h.onHoverGatePill;
+ for(const g of s.gates){const b=btn(gs,`row gate-pill ${g.open?'open':'shut'}`,`<span class="lamp"></span><span>${g.name}: ${g.open?'OPEN · FLOODED':'SHUT · DRY'}</span>`);if(hg){b.onmouseenter=()=>hg(g.id);b.onmouseleave=()=>hg(null);}}
+ const rel=(s.relics||[]).map(getRelic).filter(Boolean);V('relics',rel.length);
+ if(rel.length)H('relics',rel.map(r=>`<div class="row rpil" title="${r.desc}">${svg(r)}<span>${r.shortName}</span></div>`).join(''));
+ const th=s.tutorialHint,sh=th&&!s.showTitle&&!oc;V('hintbar',sh);if(sh)H('hint',`<b>${th.title}:</b> ${th.text}`);
+ renderForecast(s,act);
+ const f=s.hoverTile||s.cursorTile||{x:0,y:0},tl=getTile(s.grid,f.x,f.y);T('coord',`${f.x}, ${f.y}`);
+ if(tl){
+  const u=at(s,f.x,f.y);
+  let out=L(`<b>${tl.name}</b><span>Elv ${tl.elevation} · Move ${tl.passable?tl.moveCost:'×'}</span>`)+(hasSteamAt(s,f.x,f.y)?L('<b class="volt">Steam Cloud</b><span class="neg">-35% Hit</span>'):'');
+  if(u)out+=D('sep','')+(u.isBoss?D('bbar',u.statuses?.thermalShock?'THERMAL SHOCK (+4)':u.bossPhase>1?'PHASE 2 · OVERPRESSURE':'FLOOD TO QUENCH'):'')+L(`<b>${u.name}</b><span>${u.hp}/${u.maxHp} HP${u.shield?` +${u.shield}`:''}</span>`)+R(u.className,`Arm ${getEffectiveArmor(s,u)} · Eva ${u.evade}%`)+(u.intent?L(`<span>Intent</span><b class="neg">${u.intent.label}</b>`):'');
+  else out+=`<p class="note">${tl.summary}</p>`;
+  H('insp',out);
+ }
+ H('clog',s.combatLog.slice(0,6).map(e=>`<li class="${e.tone}">[R${e.round}] ${e.text}</li>`).join(''));
+ if(act){
+  const au=act.actionUsedThisTurn,mv=act.movedThisTurn,pl=!en&&!s.busy&&!oc,can=pl&&!au,bar=E('skills');
+  H('unit',D(`row ctr sigil ${act.faction}`,act.sigil)+K('sum',`<b>${act.name} · ${act.className}</b><span>HP ${act.hp}/${act.maxHp}${act.shield?` (+${act.shield})`:''} · ${mv?'Moved':`Move ${act.moveRemaining??act.move}`} · ${au?'Acted':'Ready'}</span>`));
+  for(const id of act.abilities){const ab=getAbility(id),cd=act.cooldowns[id]|0,b=btn(bar,`col ctr ability-btn${s.selectedAbilityId===id?' sel':''}`,D('row btw',`<b>[${ab.hotkey}] ${ab.name}</b><i>${cd?`CD ${cd}`:rngT(ab)}</i>`)+`<span>${ab.shortDesc}</span>`,()=>h.onSelectAbility(id));b.disabled=!(can&&isAbilityReady(act,id));}
+  $('btn-undo').disabled=!(can&&s.undoSnapshot);$('btn-cycle').disabled=!(can&&!mv&&rdy.size>1);$('btn-end-turn').disabled=!pl;
+ }
+ if(!oc)return;
+ const won=oc==='victory',st0=s.stats;C('rank','defeat',!won);
+ for(const[i,t]of[['rank',computeMissionRank(s)],['resey',sk?`HARBOR SKIRMISH #${s.skirmishSeed} · ${s.difficulty.toUpperCase()}`:won?'SLUICEWARD GUILD COMMENDATION':'AFTER-ACTION REPORT'],['reshead',won?(si===MAPS.length-1&&!sk?'CITADEL LIBERATED':'VICTORY'):'SQUAD OVERRUN'],['ressub',won?`${mn} secured in ${rd} rounds (Par ${pt}).`:`${mn} held by Iron Dredge.`],['btn-result-next',sk?'Next Skirmish':'Next Lock Sector']])T(i,t);
+ H('stats',[['Rounds',`${rd}/${pt}`],['Damage',st0.damageDealt],['Combos',st0.combosTriggered],['Misses',st0.enemyShotsMissed]].map(([l,v])=>K('stat',`<span>${l}</span><b>${v}</b>`)).join(''));
+ H('squad',us.filter(isA).map(u=>D(`surv${u.alive?'':' fallen'}`,`${u.name} · ${u.hp}/${u.maxHp}`)).join(''));
+ const box=$('draft'),dr=s.relicDraft,hasDr=won&&dr?.options?.length,hasRl=rel.length;
+ V('draft',hasDr||hasRl);V('btn-result-next',won&&(sk||si<MAPS.length-1));
+ if(hasDr||hasRl){
+  box.innerHTML=D('row btw dhead',hasDr?`<b>Draft 1 Hydraulic Relic</b><span>${dr.chosenId?'Equipped':'Choose'}</span>`:'<b>Equipped Relics</b>')+D('tri','');
+  const g=box.lastElementChild;
+  if(hasDr)for(const r of dr.options)btn(g,`col rel${dr.chosenId===r.id?' sel':''}`,relH(r,dr.chosenId===r.id),()=>h.onChooseRelic?.(r.id));
+  else g.innerHTML=rel.map(r=>K('rel sel',relH(r,0))).join('');
  }
 }
 
-function renderForecast(s){
- const bg=$('fb'),a=S.getActiveUnit(s),hv=s.hoverTile,ab=abBy(s.selectedAbilityId);bg.className='fb';
- const setB=(t,c)=>{bg.textContent=t;if(c)bg.classList.add(c);};
- const gp=s.hoverGatePreview??(s.hoverGateId?gateP(s,s.hoverGateId):null);
- if(gp&&!s.outcome){
-  const {gateName:gn,willOpen:wo,sweeps:sw,affectedTiles:at,bossShockIds:bs,canTriggerNow:ct}=gp;
-  T('ft',gn);setB(wo?'FLOOD SURGE':'DRAIN','combo');
-  const rs=sw.length?sw.map(q=>rw(q.unitName,`-${q.damage} HP${q.lethal?' KO':''}`,'fco')).join(''):rw('Spillway',wo?'Conductive Water':'Dry Stone','fv');
-  const ex=(bs?.length?rw('Boiler Boss','THERMAL SHOCK +4','fv'):'')+(ct===false?rw('Trigger','Use Crank / Pulse','fco'):'');
-  return H('fbo',D('g2',fm('Flood Tiles',at.length,'hi')+fm('Swept',sw.length,'dv'))+D('fl',rs+ex));
+function renderForecast(s,act){
+ const bd=$('fcbad'),setB=(t,c='')=>{bd.textContent=t;bd.className=c;},g=s.hoverGatePreview||(s.hoverGateId&&previewGateToggle(s,s.hoverGateId));
+ if(g&&!s.outcome){
+  T('fctit',g.gateName);setB(g.willOpen?'FLOOD SURGE':'DRAIN','combo');
+  const rs=g.sweeps.length?g.sweeps.map(w=>R(w.unitName,`-${w.damage} HP${w.lethal?' KO':''}`,'combo')).join(''):R('Spillway',g.willOpen?'Conductive Water':'Dry Stone','volt');
+  return H('fcbod',D('two',M('Flood Tiles',g.affectedTiles.length,'high')+M('Swept',g.sweeps.length,'dmg'))+K('list',rs+(g.bossShockIds?.length?R('Boiler Boss','THERMAL SHOCK +4','volt'):'')+(g.canTriggerNow===false?R('Trigger','Crank / Pulse','combo'):'')));
  }
- const tgt=a?.faction==='ally'&&hv&&ab&&s.validTargets.has(`${hv.x},${hv.y}`)?s.units.find(u=>u.alive&&u.faction!==a.faction&&u.x===hv.x&&u.y===hv.y):null;
- if(!tgt){T('ft',ab?ab.name:'Forecast');setB(ab?rTxt(ab):'Ready');return H('fbo',`<p class="mn">${ab?`${ab.shortDesc}. Hover foe or gate for math.`:'Hover foe or brass gate.'}</p>`);}
- const p=atkP(s,a,tgt,ab),{conductive:cn,hitFactors:hf,dmgFactors:df,hitChance:hc,totalDamage:td}=p,cm=cn.active||p.tethered||p.flanked||p.thermalShock;
- T('ft',ab.name);setB(p.lethal?'LETHAL':cm?'COMBO':ab.tag,p.lethal?'lethal':cm?'combo':'');
- const rs=[];let raw=0;
- for(const f of hf){const {label:l,delta:dl,kind:k}=f,d=df.find(x=>sameF(f,x));raw+=dl;rs.push(rw(l,k==='base'?`${dl}%`:`${sg(dl)}%${d?` / +${d.delta} Dmg`:''}`,K[k]??''));}
- if(Math.round(raw)!==hc)rs.push(rw('Hit Clamp',`${Math.round(raw)}% → ${hc}%`,'fco'));
- for(const f of df)if(f.kind!=='base'&&!hf.some(x=>sameF(x,f)))rs.push(rw(f.label,`${sg(f.delta)} Dmg`,K[f.kind]??'fco'));
- if(cn.chainedUnits.length)rs.push(rw(`Water Chain (${cn.chainedUnits.length} wet)`,`+${p.chainDmg??4} Dmg ea`,'fv'));
- if(p.willTriggerCounter)rs.push(rw('Pike Counter','-2 HP melee','fn'));
- H('fbo',D('ft',`<b>→ ${tgt.name}</b><span>${tgt.hp}/${tgt.maxHp} HP</span>`)+D('g2',fm('Hit Chance',`${hc}%`,hc>=80?'hi':hc>=55?'md':'lo')+fm('Total Damage',td,'dv'))+D('fl',rs.slice(0,7).join('')));
+ const mv=s.moveAttackPreview;let pv=mv?.attackPreview,tg=pv&&getUnitById(s,pv.targetId);
+ const ab=pv?.ability||getAbility(s.selectedAbilityId),fm=mv?.isMoveAndStrike&&pv,ht=s.hoverTile;
+ if(!pv&&act&&isA(act)&&ht&&ab&&s.validTargets.has(`${ht.x},${ht.y}`)){tg=at(s,ht.x,ht.y);if(tg&&!isA(tg))pv=previewAttack(s,act,tg,ab);}
+ if(!pv||!tg){T('fctit',ab?ab.name:'Combat Forecast');setB(ab?rngT(ab):'Ready');return H('fcbod',`<p class="note">${ab?`${ab.shortDesc}. `:''}Hover foe or gate.</p>`);}
+ const {hitFactors:hf,dmgFactors:df,hitChance:hc,conductive:cv}=pv,cb=cv.active||pv.tethered||pv.flanked||pv.thermalShock,pre=fm?'MOVE → ':'';
+ T('fctit',ab.name);setB(pv.lethal?`${pre}LETHAL`:cb?`${pre}COMBO`:fm?'MOVE → STRIKE':ab.tag,pv.lethal?'lethal':cb||fm?'combo':'');
+ const rs=[],add=(l,v,c)=>rs.push(R(l,v,c));let sum=0;
+ for(const f of hf){sum+=f.delta;const p=df.find(d=>same(f,d)),bs=f.kind==='base';add(f.label,bs?`${f.delta}%`:`${sgn(f.delta)}%${p?` / +${p.delta} Dmg`:''}`,bs?'':f.kind);}
+ const sm=Math.round(sum);if(sm!==hc)add('Hit Clamp',`${sm}% → ${hc}%`,'combo');
+ for(const f of df)if(f.kind!=='base'&&!hf.some(h=>same(h,f)))add(f.label,`${sgn(f.delta)} Dmg`,f.kind||'combo');
+ if(cv.chainedUnits.length)add(`Water Chain (${cv.chainedUnits.length} wet)`,`+${pv.chainDmg??4} Dmg ea`,'volt');
+ if(pv.willTriggerCounter)add('Pike Counter','-2 HP melee','neg');
+ H('fcbod',L(`<b>→ ${tg.name}</b><span>${tg.hp}/${tg.maxHp} HP</span>`)+D('two',M('Hit Chance',`${hc}%`,hc>=80?'high':hc>=55?'mid':'low')+M('Total Damage',pv.totalDamage,'dmg'))+K('list',rs.slice(0,7).join('')));
 }
-
-function renderInspector(s){
- const f=s.hoverTile??s.cursorTile??{x:0,y:0},t=gT(s.grid,f.x,f.y);T('ic',`${f.x}, ${f.y}`);if(!t)return H('ib','');
- const u=s.units.find(x=>x.alive&&x.x===f.x&&x.y===f.y);
- let o=ir(`<b>${t.name}</b>`,`<span>Elv ${t.elevation} · Move ${t.passable?t.moveCost:'×'}</span>`);
- if(hasSteamAt(s,f.x,f.y))o+=ir('<b class="fv">Steam Cloud</b>','<span class="fn">-35% Hit</span>');
- if(u){
-  const {name,className:cn,hp,maxHp,shield:sh,isBoss:bs,statuses:us,evade:ev,intent:it,bossPhase:bp}=u;
-  const bb=bs?D('bb',us?.thermalShock?'DOUSED · THERMAL SHOCK (+4)':(bp??1)>=2?'BOSS PHASE 2 · OVERPRESSURE':'BOSS · DOUSE TO QUENCH'):'';
-  o+=D('dv')+bb+ir(`<b>${name}</b>`,`<span>${hp}/${maxHp} HP${sh>0?` +${sh}`:''}</span>`)+ir(`<span>${cn}</span>`,`<span>Arm ${effArm(s,u)} · Eva ${ev}%</span>`)+(it?ir('<span>Intent</span>',`<b class="fn">${it.label}</b>`):'');
- }else o+=`<p class="mn">${t.summary}</p>`;
- H('ib',o);
-}
-
-function renderDock(s,h){
- const a=S.getActiveUnit(s);if(!a)return;
- const {faction:fc,sigil,name,className:cn,hp,maxHp:mh,shield:sh,movedThisTurn:mvT,moveRemaining:mvR,move,actionUsedThisTurn:acT,abilities:abL,cooldowns:cds}=a;
- const mv=mvT?'Moved':`Move ${mvR??move}`,bar=$('ab'),ply=fc==='ally'&&!s.busy&&!s.outcome,canA=ply&&!acT;bar.innerHTML='';
- H('au',D(`sg ${fc}`,sigil)+D('us',D('ut',`${name} · ${cn}`)+D('ust',`HP ${hp}/${mh}${sh>0?` (+${sh})`:''} · ${mv} · ${acT?'Acted':'Ready'}`)));
- for(const id of abL){
-  const ab=abBy(id),cd=cds[id]??0;
-  const b=mk(bar,`ability-btn${s.selectedAbilityId===id?' selected':''}`,D('at',`<span class="an">[${ab.hotkey}] ${ab.name}</span><span class="am">${cd>0?`CD ${cd}`:rTxt(ab)}</span>`)+D('ad',ab.shortDesc),()=>h.onSelectAbility(id));
-  b.disabled=!(canA&&abOk(a,id));
- }
- $('btn-undo').disabled=!(canA&&s.undoSnapshot);
- $('btn-cycle').disabled=!(canA&&!mvT&&S.getContiguousReadyAllies(s).length>1);
- $('btn-end-turn').disabled=!ply;
-}
-
-function renderModals(s,h){
- const {isSkirmish:sk,stageIndex:si,difficulty:df,relics:rl,round:rd,parTurns:pt,mapName:mn,stats:x,outcome:oc,relicDraft:dr}=s;
- C('title-overlay','hidden',!s.showTitle);C('result-overlay','hidden',!oc);if(!oc)return;
- const won=oc==='victory',rk=$('rrk');rk.textContent=S.computeMissionRank(s);rk.classList.toggle('defeat',!won);
- T('re',sk?`HARBOR SKIRMISH #${s.skirmishSeed} · ${df.toUpperCase()}`:won?'SLUICEWARD GUILD COMMENDATION':'SLUICEWARD AFTER-ACTION REPORT');
- T('rh',won?(si===MAPS.length-1&&!sk?'CITADEL LIBERATED':'CANAL SECURED'):'SQUAD OVERRUN');
- T('rsu',won?`${mn} cleared in ${rd} rounds (Par ${pt}).`:`${mn} held by Dredge. Exploit the sluices.`);
- H('rst',[['Rounds',`${rd} / ${pt}`],['Damage',x.damageDealt],['Combos',x.combosTriggered],['Flood Sweeps',x.floodSweeps],['Water Chains',x.waterChains],['Shots Missed',x.enemyShotsMissed]].map(a=>st(...a)).join(''));
- H('rsv',s.units.filter(u=>u.faction==='ally').map(u=>D(`sv${u.alive?'':' fallen'}`,`${u.name} · ${u.hp}/${u.maxHp} HP`)).join(''));
- const db=$('rdb'),hasD=won&&dr?.options?.length;C('rdb','hidden',!hasD&&!rl?.length);
- if(hasD){
-  H('rdb',D('rdh',`Draft 1 Hydraulic Relic <span>${dr.chosenId?'Equipped':'Choose 1'}</span>`)+D('g3'));
-  for(const r of dr.options){const eq=dr.chosenId===r.id;mk(db.lastChild,`rcd2${eq?' chosen':''}`,rCard(r,eq),()=>h.onChooseRelic?.(r.id));}
- }else if(rl?.length)H('rdb',D('rdh','Equipped Guild Relics')+D('g3',rl.map(getRelic).filter(Boolean).map(r=>D('rcd2 chosen',rCard(r,0))).join('')));
- const nb=$('btn-result-next');nb.textContent=sk?'Next Skirmish':'Next Lock Sector';
- nb.style.display=won&&(sk||si<MAPS.length-1)?'inline-flex':'none';
-}
-
-export function showBannerToast(text){C('bt','hidden',!text);if(text)T('bt',text);}
